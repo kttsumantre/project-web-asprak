@@ -13,6 +13,13 @@ CREATE TABLE users (
     role ENUM('admin', 'dosen', 'asprak', 'praktikan') NOT NULL,
     department VARCHAR(120) DEFAULT 'Teknik Informatika',
     is_active TINYINT(1) NOT NULL DEFAULT 1,
+    github_username VARCHAR(80) DEFAULT NULL,
+    github_avatar_url VARCHAR(255) DEFAULT NULL,
+    github_name VARCHAR(120) DEFAULT NULL,
+    github_bio TEXT DEFAULT NULL,
+    github_profile_url VARCHAR(255) DEFAULT NULL,
+    github_repos_count INT DEFAULT NULL,
+    github_synced_at DATETIME DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -90,6 +97,11 @@ CREATE TABLE sessions (
     is_open TINYINT(1) NOT NULL DEFAULT 1,
     bap_summary TEXT,
     bap_status ENUM('pending', 'verified') NOT NULL DEFAULT 'pending',
+    asprak_signature_path VARCHAR(255) DEFAULT NULL,
+    asprak_latitude DECIMAL(10,7) DEFAULT NULL,
+    asprak_longitude DECIMAL(10,7) DEFAULT NULL,
+    asprak_location_label VARCHAR(180) DEFAULT NULL,
+    asprak_accuracy DECIMAL(8,2) DEFAULT NULL,
     created_by INT NOT NULL,
     verified_by INT DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -104,10 +116,21 @@ CREATE TABLE attendances (
     session_id INT NOT NULL,
     praktikan_id INT NOT NULL,
     status ENUM('hadir', 'izin', 'sakit', 'alpha') NOT NULL DEFAULT 'hadir',
+    signature_path VARCHAR(255) DEFAULT NULL,
+    selfie_path VARCHAR(255) DEFAULT NULL,
+    latitude DECIMAL(10,7) DEFAULT NULL,
+    longitude DECIMAL(10,7) DEFAULT NULL,
+    location_label VARCHAR(180) DEFAULT NULL,
+    location_accuracy DECIMAL(8,2) DEFAULT NULL,
+    validation_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    validated_by INT DEFAULT NULL,
+    validated_at DATETIME DEFAULT NULL,
+    validation_note VARCHAR(255) DEFAULT NULL,
     checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_attendance (session_id, praktikan_id),
     CONSTRAINT fk_att_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
-    CONSTRAINT fk_att_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE
+    CONSTRAINT fk_att_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_att_validator FOREIGN KEY (validated_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE submissions (

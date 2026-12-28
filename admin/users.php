@@ -17,16 +17,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $role = (string)($_POST['role'] ?? '');
         $department = trim((string)($_POST['department'] ?? 'Teknik Informatika'));
         $password = (string)($_POST['password'] ?? '123456');
+        $ghInput = trim((string)($_POST['github_username'] ?? ''));
 
         if ($nimNip === '' || $name === '' || $email === '' || !in_array($role, ['admin', 'dosen', 'asprak', 'praktikan'], true)) {
             set_flash('error', 'Lengkapi seluruh data akun dengan benar.');
         } else {
+            $ghUser = null;
+            $ghAvatar = null;
+            $ghProfile = null;
+            $ghBio = null;
+            $ghRepos = null;
+            $ghSynced = null;
+
+            if ($ghInput !== '') {
+                $gh = fetch_github_profile($ghInput);
+                if (!$gh['ok']) {
+                    set_flash('error', $gh['error']);
+                    redirect('admin/users.php');
+                }
+                $ghUser = $gh['username'];
+                $ghAvatar = $gh['avatar_url'];
+                $ghProfile = $gh['profile_url'];
+                $ghBio = $gh['bio'];
+                $ghRepos = $gh['public_repos'];
+                $ghSynced = date('Y-m-d H:i:s');
+            }
+
             try {
-                $stmt = $pdo->prepare('INSERT INTO users (nim_nip, name, email, password_hash, role, department) VALUES (?, ?, ?, ?, ?, ?)');
-                $stmt->execute([$nimNip, $name, $email, password_hash($password ?: '123456', PASSWORD_DEFAULT), $role, $department]);
-                set_flash('success', 'Akun ' . $name . ' (' . role_label($role) . ') berhasil ditambahkan.');
+                $stmt = $pdo->prepare(
+                    'INSERT INTO users (nim_nip, name, email, password_hash, role, department, github_username, github_avatar_url, github_profile_url, github_bio, github_repos_count, github_synced_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                );
+                $stmt->execute([
+                    $nimNip, $name, $email, password_hash($password ?: '123456', PASSWORD_DEFAULT),
+                    $role, $department, $ghUser, $ghAvatar, $ghProfile, $ghBio, $ghRepos, $ghSynced,
+                ]);
+                set_flash('success', 'Akun ' . $name . ' (' . role_label($role) . ') berhasil ditambahkan' . ($ghUser ? " & terhubung ke GitHub @{$ghUser}." : '.'));
             } catch (PDOException $e) {
                 set_flash('error', 'Gagal menambah akun: NIM/NIP atau email sudah digunakan.');
+            }
+        }
+        redirect('admin/users.php');
+    }
+
+    if ($action === 'update_github') {
+        $targetId = (int)($_POST['user_id'] ?? 0);
+        $ghInput = trim((string)($_POST['github_username'] ?? ''));
+        if ($targetId > 0) {
+            if ($ghInput === '') {
+                $pdo->prepare('UPDATE users SET github_username = NULL, github_avatar_url = NULL, github_profile_url = NULL, github_bio = NULL, github_repos_count = NULL WHERE id = ?')->execute([$targetId]);
+                set_flash('info', 'Koneksi GitHub akun tersebut dihapus.');
+            } else {
+                $gh = fetch_github_profile($ghInput);
+                if (!$gh['ok']) {
+                    set_flash('error', $gh['error']);
+                } else {
+                    $pdo->prepare(
+                        'UPDATE users SET github_username = ?, github_avatar_url = ?, github_profile_url = ?, github_bio = ?, github_repos_count = ?, github_synced_at = datetime("now", "localtime") WHERE id = ?'
+                    )->execute([$gh['username'], $gh['avatar_url'], $gh['profile_url'], $gh['bio'], $gh['public_repos'], $targetId]);
+                    set_flash('success', "Profil GitHub @{$gh['username']} berhasil disinkronkan.");
+                }
             }
         }
         redirect('admin/users.php');
@@ -56,14 +106,19 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $users = $stmt->fetchAll();
 
-render_header('Manajemen Akun Pengguna (4 Role)', $user, 'admin/users.php');
+render_header(
+    'Manajemen Akun & GitHub Pengguna',
+    $user,
+    'admin/users.php',
+    'Tambahkan akun 4 role sekaligus menautkan username GitHub untuk sinkronisasi foto profil otomatis.'
+);
 ?>
 
 <div class="card">
     <div class="card-header">
         <div>
             <h3>Tambah Akun Baru</h3>
-            <p>Buat akun untuk Admin Lab, Dosen Pengampu, Asprak/Aslab, atau Mahasiswa Praktikan.</p>
+            <p>Isi username GitHub (opsional) khususnya untuk Asprak &amp; Praktikan agar foto profil langsung terhubung.</p>
         </div>
     </div>
     <div class="card-body">
@@ -99,6 +154,12 @@ render_header('Manajemen Akun Pengguna (4 Role)', $user, 'admin/users.php');
                     <input type="text" name="department" value="Teknik Informatika" required>
                 </div>
                 <div class="form-group">
+                    <label>Username GitHub (Opsional)</label>
+                    <input type="text" name="github_username" placeholder="mis. kttsumantre">
+                </div>
+            </div>
+            <div class="form-row-3">
+                <div class="form-group">
                     <label>Password Awal</label>
                     <input type="text" name="password" value="123456" required>
                 </div>
@@ -112,7 +173,7 @@ render_header('Manajemen Akun Pengguna (4 Role)', $user, 'admin/users.php');
     <div class="card-header">
         <div>
             <h3>Daftar Akun Terdaftar (<?= count($users) ?>)</h3>
-            <p>Filter berdasarkan role untuk melihat daftar pengguna.</p>
+            <p>Admin dapat mengatur atau menyinkronkan username GitHub tiap pengguna langsung dari tabel.</p>
         </div>
         <div class="flex gap-2 flex-wrap">
             <?php foreach (['all' => 'Semua', 'admin' => 'Admin', 'dosen' => 'Dosen', 'asprak' => 'Asprak', 'praktikan' => 'Praktikan'] as $key => $label): ?>
@@ -124,11 +185,9 @@ render_header('Manajemen Akun Pengguna (4 Role)', $user, 'admin/users.php');
         <table>
             <thead>
                 <tr>
-                    <th>NIM / NIP</th>
-                    <th>Nama</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Prodi / Unit</th>
+                    <th>Pengguna</th>
+                    <th>Role &amp; Prodi</th>
+                    <th>Akun GitHub</th>
                     <th>Status</th>
                     <th>Aksi</th>
                 </tr>
@@ -136,17 +195,30 @@ render_header('Manajemen Akun Pengguna (4 Role)', $user, 'admin/users.php');
             <tbody>
                 <?php foreach ($users as $u): ?>
                     <tr>
-                        <td class="font-bold"><?= e($u['nim_nip']) ?></td>
-                        <td><?= e($u['name']) ?></td>
-                        <td><?= e($u['email']) ?></td>
-                        <td><span class="badge badge-<?= e($u['role']) ?>"><?= e(role_label($u['role'])) ?></span></td>
-                        <td><?= e($u['department']) ?></td>
                         <td>
-                            <?php if ((int)$u['is_active'] === 1): ?>
-                                <span class="badge badge-success">Aktif</span>
-                            <?php else: ?>
-                                <span class="badge badge-danger">Nonaktif</span>
-                            <?php endif; ?>
+                            <div class="user-inline">
+                                <?= render_avatar($u, 'avatar-sm') ?>
+                                <div>
+                                    <div class="font-bold"><?= e($u['name']) ?></div>
+                                    <div class="text-xs text-muted"><span class="mono"><?= e($u['nim_nip']) ?></span> &bull; <?= e($u['email']) ?></div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <span class="badge badge-<?= e($u['role']) ?>"><?= e(role_label($u['role'])) ?></span>
+                            <div class="text-xs text-muted mt-1"><?= e($u['department']) ?></div>
+                        </td>
+                        <td>
+                            <form method="POST" class="flex items-center gap-2">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="update_github">
+                                <input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>">
+                                <input type="text" name="github_username" value="<?= e($u['github_username'] ?? '') ?>" placeholder="username github" style="width:145px;padding:5px 8px;font-size:12px;">
+                                <button type="submit" class="btn btn-outline btn-sm">Sync</button>
+                            </form>
+                        </td>
+                        <td>
+                            <?= (int)$u['is_active'] === 1 ? '<span class="badge badge-success">Aktif</span>' : '<span class="badge badge-danger">Nonaktif</span>' ?>
                         </td>
                         <td>
                             <?php if ((int)$u['id'] !== (int)$user['id']): ?>

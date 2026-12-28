@@ -119,7 +119,7 @@ $enrollments = [];
 if ($selectedClass) {
     if ($selectedModuleId > 0) {
         $stmtSub = $pdo->prepare(
-            'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name,
+            'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
                     s.id AS submission_id, s.original_filename, s.student_note, s.submitted_at,
                     s.pretest_score, s.practice_score, s.report_score, s.asprak_feedback, s.status
              FROM enrollments e
@@ -133,7 +133,7 @@ if ($selectedClass) {
     }
 
     $stmtEn = $pdo->prepare(
-        'SELECT e.*, u.nim_nip, u.name AS student_name,
+        'SELECT e.*, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
                 (SELECT AVG(s.pretest_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_pretest,
                 (SELECT AVG(s.practice_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_practice,
                 (SELECT AVG(s.report_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_report
@@ -197,8 +197,13 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
                 <?php foreach ($submissions as $row): ?>
                     <tr>
                         <td>
-                            <div class="font-bold"><?= e($row['student_name']) ?></div>
-                            <div class="text-xs text-muted"><?= e($row['nim_nip']) ?></div>
+                            <div class="user-inline">
+                                <?= render_avatar(['name' => $row['student_name'], 'github_username' => $row['github_username'], 'github_avatar_url' => $row['github_avatar_url']], 'avatar-sm') ?>
+                                <div>
+                                    <div class="font-bold"><?= e($row['student_name']) ?></div>
+                                    <div class="text-xs text-muted"><?= e($row['nim_nip']) ?></div>
+                                </div>
+                            </div>
                         </td>
                         <td>
                             <?php if (!empty($row['submission_id'])): ?>
@@ -290,8 +295,13 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
                 <?php foreach ($enrollments as $en): ?>
                     <tr>
                         <td>
-                            <div class="font-bold"><?= e($en['student_name']) ?></div>
-                            <div class="text-xs text-muted"><?= e($en['nim_nip']) ?></div>
+                            <div class="user-inline">
+                                <?= render_avatar(['name' => $en['student_name'], 'github_username' => $en['github_username'], 'github_avatar_url' => $en['github_avatar_url']], 'avatar-sm') ?>
+                                <div>
+                                    <div class="font-bold"><?= e($en['student_name']) ?></div>
+                                    <div class="text-xs text-muted"><?= e($en['nim_nip']) ?></div>
+                                </div>
+                            </div>
                         </td>
                         <td class="text-sm">
                             <?= $en['avg_pretest'] !== null ? number_format((float)$en['avg_pretest'], 1) : '-' ?> /

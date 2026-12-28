@@ -38,7 +38,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $note = trim((string)($_POST['dosen_note'] ?? ''));
 
         if ($enrollId > 0 && in_array($decision, ['approved', 'revision', 'draft'], true)) {
-            // Pastikan enrollment milik kelas dosen ini
             $chk = $pdo->prepare('SELECT praktikan_id FROM enrollments WHERE id = ? AND class_id = ?');
             $chk->execute([$enrollId, $selectedClassId]);
             $row = $chk->fetch();
@@ -69,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
              WHERE class_id = ? AND validation_status = "submitted"'
         );
         $stmt->execute([$dosenId, $selectedClassId]);
-        set_flash('success', 'Seluruh nilai yang diajukan Asprak telah divalidasi & dikunci!');
+        set_flash('success', 'Seluruh nilai yang diajukan Asprak telah divalidasi & dikunci.');
         redirect('dosen/validation.php?class_id=' . $selectedClassId);
     }
 
@@ -88,11 +87,11 @@ $students = [];
 $sessions = [];
 if ($selectedClass) {
     $stmtStu = $pdo->prepare(
-        'SELECT e.*, u.nim_nip, u.name AS student_name,
+        'SELECT e.*, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
                 (SELECT AVG(s.pretest_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_pretest,
                 (SELECT AVG(s.practice_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_practice,
                 (SELECT AVG(s.report_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_report,
-                (SELECT COUNT(*) FROM attendances att INNER JOIN sessions ses ON ses.id = att.session_id WHERE ses.class_id = e.class_id AND att.praktikan_id = e.praktikan_id AND att.status = "hadir") AS hadir_count,
+                (SELECT COUNT(*) FROM attendances att INNER JOIN sessions ses ON ses.id = att.session_id WHERE ses.class_id = e.class_id AND att.praktikan_id = e.praktikan_id AND att.status = "hadir" AND att.validation_status = "approved") AS hadir_count,
                 (SELECT COUNT(*) FROM sessions ses WHERE ses.class_id = e.class_id) AS total_sessions
          FROM enrollments e
          INNER JOIN users u ON u.id = e.praktikan_id
@@ -103,7 +102,7 @@ if ($selectedClass) {
     $students = $stmtStu->fetchAll();
 
     $stmtSes = $pdo->prepare(
-        'SELECT s.*, u.name AS asprak_name, m.title AS module_title
+        'SELECT s.*, u.name AS asprak_name, u.github_username, u.github_avatar_url, m.title AS module_title
          FROM sessions s
          INNER JOIN users u ON u.id = s.created_by
          LEFT JOIN modules m ON m.id = s.module_id
@@ -114,7 +113,12 @@ if ($selectedClass) {
     $sessions = $stmtSes->fetchAll();
 }
 
-render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.php');
+render_header(
+    'Validasi Nilai Akhir & Verifikasi BAP',
+    $user,
+    'dosen/validation.php',
+    'Setujui nilai akhir mahasiswa dan verifikasi kehadiran fisik Asprak melalui TTD digital & lokasi GPS.'
+);
 ?>
 
 <div class="card">
@@ -156,7 +160,7 @@ render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.
             <thead>
                 <tr>
                     <th>Praktikan</th>
-                    <th>Hadir</th>
+                    <th>Hadir Sah</th>
                     <th>Avg Pre / Prak / Lap</th>
                     <th>Responsi</th>
                     <th>Nilai Akhir</th>
@@ -168,8 +172,13 @@ render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.
                 <?php foreach ($students as $st): ?>
                     <tr>
                         <td>
-                            <div class="font-bold"><?= e($st['student_name']) ?></div>
-                            <div class="text-xs text-muted"><?= e($st['nim_nip']) ?></div>
+                            <div class="user-inline">
+                                <?= render_avatar(['name' => $st['student_name'], 'github_username' => $st['github_username'], 'github_avatar_url' => $st['github_avatar_url']], 'avatar-sm') ?>
+                                <div>
+                                    <div class="font-bold"><?= e($st['student_name']) ?></div>
+                                    <div class="text-xs text-muted"><?= e($st['nim_nip']) ?></div>
+                                </div>
+                            </div>
                         </td>
                         <td class="text-sm"><?= (int)$st['hadir_count'] ?> / <?= (int)$st['total_sessions'] ?></td>
                         <td class="text-sm">
@@ -189,11 +198,11 @@ render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.
                         <td>
                             <?= validation_badge((string)$st['validation_status']) ?>
                             <?php if (!empty($st['dosen_note'])): ?>
-                                <div class="text-xs text-muted mt-2">Catatan: <?= e($st['dosen_note']) ?></div>
+                                <div class="text-xs text-muted mt-1">Catatan: <?= e($st['dosen_note']) ?></div>
                             <?php endif; ?>
                         </td>
                         <td>
-                            <form method="POST" style="min-width:230px;">
+                            <form method="POST" style="min-width:220px;">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="validate_single">
                                 <input type="hidden" name="enrollment_id" value="<?= (int)$st['id'] ?>">
@@ -220,36 +229,55 @@ render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Verifikasi Berita Acara Praktikum (BAP) Asprak</h3>
-            <p>Verifikasi pelaksanaan sesi praktikum oleh Asprak sebagai bukti jaga laboratorium.</p>
+            <h3>Verifikasi Berita Acara Praktikum (BAP) &amp; Bukti Kehadiran Asprak</h3>
+            <p>Periksa tanda tangan digital dan lokasi GPS Asprak saat membuka sesi sebelum memverifikasi BAP.</p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Tanggal</th>
-                    <th>Modul / Topik</th>
+                    <th>Tanggal &amp; Modul</th>
                     <th>Asprak</th>
+                    <th>TTD Digital Asprak</th>
+                    <th>Lokasi Asprak</th>
                     <th>Ringkasan BAP</th>
-                    <th>Status</th>
                     <th>Aksi</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($sessions as $ses): ?>
+                    <?php
+                        $sMap = ($ses['asprak_latitude'] !== null && $ses['asprak_longitude'] !== null)
+                            ? format_map_link((float)$ses['asprak_latitude'], (float)$ses['asprak_longitude'])
+                            : null;
+                    ?>
                     <tr>
-                        <td class="font-bold"><?= e($ses['session_date']) ?></td>
-                        <td><?= e($ses['module_title'] ?: 'Sesi Umum') ?></td>
-                        <td><?= e($ses['asprak_name']) ?></td>
-                        <td><?= e($ses['bap_summary'] ?: '-') ?></td>
                         <td>
-                            <?php if ($ses['bap_status'] === 'verified'): ?>
-                                <span class="badge badge-success">Terverifikasi</span>
+                            <div class="font-bold"><?= e($ses['session_date']) ?></div>
+                            <div class="text-xs text-muted"><?= e($ses['module_title'] ?: 'Sesi Umum') ?></div>
+                        </td>
+                        <td>
+                            <div class="user-inline">
+                                <?= render_avatar(['name' => $ses['asprak_name'], 'github_username' => $ses['github_username'], 'github_avatar_url' => $ses['github_avatar_url']], 'avatar-xs') ?>
+                                <span><?= e($ses['asprak_name']) ?></span>
+                            </div>
+                        </td>
+                        <td>
+                            <?php if (!empty($ses['asprak_signature_path'])): ?>
+                                <?php $aSig = app_url('download.php?type=session_signature&id=' . (int)$ses['id']); ?>
+                                <img src="<?= e($aSig) ?>" alt="TTD Asprak" class="sig-thumb" onclick="openSigModal('<?= e($aSig) ?>', 'TTD Asprak <?= e($ses['asprak_name']) ?> — <?= e($ses['session_date']) ?>')">
                             <?php else: ?>
-                                <span class="badge badge-warning">Menunggu Verifikasi</span>
+                                <span class="text-xs text-muted">Belum ada TTD</span>
                             <?php endif; ?>
                         </td>
+                        <td>
+                            <div class="text-sm"><?= e($ses['asprak_location_label'] ?: '-') ?></div>
+                            <?php if ($sMap): ?>
+                                <a href="<?= e($sMap) ?>" target="_blank" rel="noopener" class="map-link"><?= render_svg_icon('pin') ?> Buka Peta</a>
+                            <?php endif; ?>
+                        </td>
+                        <td class="text-sm"><?= e($ses['bap_summary'] ?: '-') ?></td>
                         <td>
                             <?php if ($ses['bap_status'] !== 'verified'): ?>
                                 <form method="POST">
@@ -259,7 +287,7 @@ render_header('Validasi Nilai Akhir & Verifikasi BAP', $user, 'dosen/validation.
                                     <button type="submit" class="btn btn-primary btn-sm">Verifikasi BAP</button>
                                 </form>
                             <?php else: ?>
-                                <span class="text-xs text-muted">Selesai</span>
+                                <span class="badge badge-success">Terverifikasi</span>
                             <?php endif; ?>
                         </td>
                     </tr>
