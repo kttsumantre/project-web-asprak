@@ -1,0 +1,6 @@
+database/simlab.sqlite
+database/sessions/
+uploads/modules/*
+uploads/reports/*
+!uploads/modules/.gitkeep
+!uploads/reports/.gitkeep

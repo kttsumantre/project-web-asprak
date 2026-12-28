@@ -1,0 +1,132 @@
+-- Skema MySQL untuk SIM-LAB (Sistem Informasi Manajemen Asprak/Aslab)
+-- Import file ini ke phpMyAdmin jika ingin menggunakan MySQL (DB_DRIVER = 'mysql')
+
+CREATE DATABASE IF NOT EXISTS simlab_asprak CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE simlab_asprak;
+
+CREATE TABLE users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nim_nip VARCHAR(40) NOT NULL UNIQUE,
+    name VARCHAR(120) NOT NULL,
+    email VARCHAR(120) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    role ENUM('admin', 'dosen', 'asprak', 'praktikan') NOT NULL,
+    department VARCHAR(120) DEFAULT 'Teknik Informatika',
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE semesters (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1
+) ENGINE=InnoDB;
+
+CREATE TABLE courses (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(30) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    sks INT NOT NULL DEFAULT 1,
+    semester_id INT NOT NULL,
+    CONSTRAINT fk_courses_semester FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE classes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    course_id INT NOT NULL,
+    class_name VARCHAR(120) NOT NULL,
+    room VARCHAR(80) NOT NULL,
+    schedule_day VARCHAR(30) NOT NULL,
+    schedule_time VARCHAR(40) NOT NULL,
+    dosen_id INT NOT NULL,
+    asprak_id INT NOT NULL,
+    weight_pretest INT NOT NULL DEFAULT 15,
+    weight_practice INT NOT NULL DEFAULT 25,
+    weight_report INT NOT NULL DEFAULT 35,
+    weight_responsi INT NOT NULL DEFAULT 25,
+    CONSTRAINT fk_classes_course FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    CONSTRAINT fk_classes_dosen FOREIGN KEY (dosen_id) REFERENCES users(id),
+    CONSTRAINT fk_classes_asprak FOREIGN KEY (asprak_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE enrollments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT NOT NULL,
+    praktikan_id INT NOT NULL,
+    responsi_score DECIMAL(5,2) DEFAULT NULL,
+    final_score DECIMAL(5,2) DEFAULT NULL,
+    final_grade VARCHAR(4) DEFAULT NULL,
+    validation_status ENUM('draft', 'submitted', 'approved', 'revision') NOT NULL DEFAULT 'draft',
+    dosen_note TEXT DEFAULT NULL,
+    validated_by INT DEFAULT NULL,
+    validated_at DATETIME DEFAULT NULL,
+    UNIQUE KEY uq_enrollment (class_id, praktikan_id),
+    CONSTRAINT fk_enroll_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    CONSTRAINT fk_enroll_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_enroll_validator FOREIGN KEY (validated_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE modules (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT NOT NULL,
+    meeting_no INT NOT NULL,
+    title VARCHAR(180) NOT NULL,
+    description TEXT,
+    file_path VARCHAR(255) DEFAULT NULL,
+    original_filename VARCHAR(255) DEFAULT NULL,
+    deadline VARCHAR(40) DEFAULT NULL,
+    created_by INT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_modules_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    CONSTRAINT fk_modules_creator FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE sessions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT NOT NULL,
+    module_id INT DEFAULT NULL,
+    session_date VARCHAR(30) NOT NULL,
+    token VARCHAR(20) NOT NULL,
+    is_open TINYINT(1) NOT NULL DEFAULT 1,
+    bap_summary TEXT,
+    bap_status ENUM('pending', 'verified') NOT NULL DEFAULT 'pending',
+    created_by INT NOT NULL,
+    verified_by INT DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_sessions_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    CONSTRAINT fk_sessions_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE SET NULL,
+    CONSTRAINT fk_sessions_creator FOREIGN KEY (created_by) REFERENCES users(id),
+    CONSTRAINT fk_sessions_verifier FOREIGN KEY (verified_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE attendances (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    session_id INT NOT NULL,
+    praktikan_id INT NOT NULL,
+    status ENUM('hadir', 'izin', 'sakit', 'alpha') NOT NULL DEFAULT 'hadir',
+    checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_attendance (session_id, praktikan_id),
+    CONSTRAINT fk_att_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+    CONSTRAINT fk_att_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE submissions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    module_id INT NOT NULL,
+    praktikan_id INT NOT NULL,
+    file_path VARCHAR(255) NOT NULL,
+    original_filename VARCHAR(255) NOT NULL,
+    student_note TEXT,
+    submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    pretest_score DECIMAL(5,2) DEFAULT NULL,
+    practice_score DECIMAL(5,2) DEFAULT NULL,
+    report_score DECIMAL(5,2) DEFAULT NULL,
+    asprak_feedback TEXT,
+    status ENUM('submitted', 'graded', 'revision') NOT NULL DEFAULT 'submitted',
+    graded_by INT DEFAULT NULL,
+    graded_at DATETIME DEFAULT NULL,
+    UNIQUE KEY uq_submission (module_id, praktikan_id),
+    CONSTRAINT fk_sub_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+    CONSTRAINT fk_sub_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_sub_grader FOREIGN KEY (graded_by) REFERENCES users(id)
+) ENGINE=InnoDB;

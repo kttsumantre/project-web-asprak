@@ -1,0 +1,338 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../includes/layout.php';
+require_once __DIR__ . '/../includes/grading.php';
+
+$user = require_role('asprak');
+$pdo = get_db();
+$asprakId = (int)$user['id'];
+
+$stmtClasses = $pdo->prepare(
+    'SELECT cl.*, co.code AS course_code, co.name AS course_name, d.name AS dosen_name
+     FROM classes cl
+     INNER JOIN courses co ON co.id = cl.course_id
+     INNER JOIN users d ON d.id = cl.dosen_id
+     WHERE cl.asprak_id = ?
+     ORDER BY cl.id ASC'
+);
+$stmtClasses->execute([$asprakId]);
+$classes = $stmtClasses->fetchAll();
+
+$selectedClassId = (int)($_GET['class_id'] ?? ($classes[0]['id'] ?? 0));
+$selectedClass = null;
+foreach ($classes as $cl) {
+    if ((int)$cl['id'] === $selectedClassId) {
+        $selectedClass = $cl;
+        break;
+    }
+}
+
+$modules = [];
+$selectedModuleId = 0;
+if ($selectedClass) {
+    $stmtMod = $pdo->prepare('SELECT * FROM modules WHERE class_id = ? ORDER BY meeting_no ASC, id ASC');
+    $stmtMod->execute([$selectedClassId]);
+    $modules = $stmtMod->fetchAll();
+    $selectedModuleId = (int)($_GET['module_id'] ?? ($modules[0]['id'] ?? 0));
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
+    verify_csrf();
+    $action = $_POST['action'] ?? '';
+
+    if ($action === 'grade_submission') {
+        $submissionId = (int)($_POST['submission_id'] ?? 0);
+        $pretest = $_POST['pretest_score'] !== '' ? max(0, min(100, (float)$_POST['pretest_score'])) : null;
+        $practice = $_POST['practice_score'] !== '' ? max(0, min(100, (float)$_POST['practice_score'])) : null;
+        $report = $_POST['report_score'] !== '' ? max(0, min(100, (float)$_POST['report_score'])) : null;
+        $feedback = trim((string)($_POST['asprak_feedback'] ?? ''));
+        $status = in_array($_POST['status'] ?? '', ['graded', 'revision'], true) ? (string)$_POST['status'] : 'graded';
+
+        $chk = $pdo->prepare(
+            'SELECT s.id, s.praktikan_id, m.class_id, m.id AS module_id
+             FROM submissions s
+             INNER JOIN modules m ON m.id = s.module_id
+             WHERE s.id = ? AND m.class_id = ?'
+        );
+        $chk->execute([$submissionId, $selectedClassId]);
+        $subRow = $chk->fetch();
+
+        if ($subRow) {
+            // Cek apakah nilai mahasiswa sudah dikunci (approved) oleh dosen
+            $lockChk = $pdo->prepare('SELECT validation_status FROM enrollments WHERE class_id = ? AND praktikan_id = ?');
+            $lockChk->execute([$selectedClassId, (int)$subRow['praktikan_id']]);
+            if ($lockChk->fetchColumn() === 'approved') {
+                set_flash('error', 'Nilai akhir mahasiswa ini sudah divalidasi & dikunci oleh Dosen. Minta Dosen membuka kunci jika perlu perubahan.');
+            } else {
+                $stmt = $pdo->prepare(
+                    'UPDATE submissions
+                     SET pretest_score = ?, practice_score = ?, report_score = ?, asprak_feedback = ?, status = ?, graded_by = ?, graded_at = datetime("now", "localtime")
+                     WHERE id = ?'
+                );
+                $stmt->execute([$pretest, $practice, $report, $feedback, $status, $asprakId, $submissionId]);
+                recalculate_enrollment_grade($pdo, $selectedClassId, (int)$subRow['praktikan_id']);
+                set_flash('success', 'Nilai laporan & feedback berhasil disimpan! Nilai akhir praktikan otomatis diperbarui.');
+            }
+            redirect('asprak/grading.php?class_id=' . $selectedClassId . '&module_id=' . (int)$subRow['module_id']);
+        }
+    }
+
+    if ($action === 'save_responsi_and_submit') {
+        $enrollId = (int)($_POST['enrollment_id'] ?? 0);
+        $responsi = $_POST['responsi_score'] !== '' ? max(0, min(100, (float)$_POST['responsi_score'])) : null;
+        $submitToDosen = isset($_POST['submit_to_dosen']);
+
+        $chk = $pdo->prepare('SELECT id, praktikan_id, validation_status FROM enrollments WHERE id = ? AND class_id = ?');
+        $chk->execute([$enrollId, $selectedClassId]);
+        $enRow = $chk->fetch();
+
+        if ($enRow) {
+            if ($enRow['validation_status'] === 'approved') {
+                set_flash('error', 'Nilai akhir sudah dikunci oleh Dosen.');
+            } else {
+                $newStatus = $submitToDosen ? 'submitted' : ($enRow['validation_status'] === 'revision' ? 'draft' : $enRow['validation_status']);
+                $pdo->prepare('UPDATE enrollments SET responsi_score = ?, validation_status = ? WHERE id = ?')
+                    ->execute([$responsi, $newStatus, $enrollId]);
+                recalculate_enrollment_grade($pdo, $selectedClassId, (int)$enRow['praktikan_id']);
+                set_flash('success', $submitToDosen
+                    ? 'Nilai Responsi disimpan dan Rekap Nilai Akhir diajukan ke Dosen untuk validasi!'
+                    : 'Nilai Responsi berhasil diperbarui.');
+            }
+        }
+        redirect('asprak/grading.php?class_id=' . $selectedClassId . '&module_id=' . $selectedModuleId);
+    }
+
+    if ($action === 'submit_all_to_dosen') {
+        recalculate_class_grades($pdo, $selectedClassId);
+        $pdo->prepare(
+            'UPDATE enrollments SET validation_status = "submitted"
+             WHERE class_id = ? AND validation_status IN ("draft", "revision") AND final_score IS NOT NULL'
+        )->execute([$selectedClassId]);
+        set_flash('success', 'Seluruh nilai akhir praktikan yang sudah terhitung telah diajukan ke Dosen untuk validasi.');
+        redirect('asprak/grading.php?class_id=' . $selectedClassId . '&module_id=' . $selectedModuleId);
+    }
+}
+
+$submissions = [];
+$enrollments = [];
+if ($selectedClass) {
+    if ($selectedModuleId > 0) {
+        $stmtSub = $pdo->prepare(
+            'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name,
+                    s.id AS submission_id, s.original_filename, s.student_note, s.submitted_at,
+                    s.pretest_score, s.practice_score, s.report_score, s.asprak_feedback, s.status
+             FROM enrollments e
+             INNER JOIN users u ON u.id = e.praktikan_id
+             LEFT JOIN submissions s ON s.module_id = ? AND s.praktikan_id = u.id
+             WHERE e.class_id = ?
+             ORDER BY u.nim_nip ASC'
+        );
+        $stmtSub->execute([$selectedModuleId, $selectedClassId]);
+        $submissions = $stmtSub->fetchAll();
+    }
+
+    $stmtEn = $pdo->prepare(
+        'SELECT e.*, u.nim_nip, u.name AS student_name,
+                (SELECT AVG(s.pretest_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_pretest,
+                (SELECT AVG(s.practice_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_practice,
+                (SELECT AVG(s.report_score) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = e.class_id AND s.praktikan_id = e.praktikan_id) AS avg_report
+         FROM enrollments e
+         INNER JOIN users u ON u.id = e.praktikan_id
+         WHERE e.class_id = ?
+         ORDER BY u.nim_nip ASC'
+    );
+    $stmtEn->execute([$selectedClassId]);
+    $enrollments = $stmtEn->fetchAll();
+}
+
+render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.php');
+?>
+
+<div class="card">
+    <div class="card-body">
+        <form method="GET" class="flex items-center gap-3 flex-wrap">
+            <label style="margin:0;">Kelas:</label>
+            <select name="class_id" onchange="this.form.submit()" style="max-width:340px;">
+                <?php foreach ($classes as $cl): ?>
+                    <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $selectedClassId ? 'selected' : '' ?>>
+                        <?= e($cl['course_code']) ?> — <?= e($cl['class_name']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+
+            <?php if ($modules): ?>
+                <label style="margin:0;">Modul:</label>
+                <select name="module_id" onchange="this.form.submit()" style="max-width:340px;">
+                    <?php foreach ($modules as $m): ?>
+                        <option value="<?= (int)$m['id'] ?>" <?= (int)$m['id'] === $selectedModuleId ? 'selected' : '' ?>>
+                            P<?= (int)$m['meeting_no'] ?>: <?= e($m['title']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
+        </form>
+    </div>
+</div>
+
+<?php if ($selectedClass): ?>
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3>1. Koreksi Laporan &amp; Input Nilai Per Modul</h3>
+            <p>Unduh laporan yang diunggah praktikan, masukkan nilai (0–100), dan berikan feedback atau permintaan revisi.</p>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Praktikan</th>
+                    <th>File Laporan &amp; Catatan</th>
+                    <th>Status</th>
+                    <th>Form Penilaian Asprak (Pretest / Praktikum / Laporan / Feedback)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($submissions as $row): ?>
+                    <tr>
+                        <td>
+                            <div class="font-bold"><?= e($row['student_name']) ?></div>
+                            <div class="text-xs text-muted"><?= e($row['nim_nip']) ?></div>
+                        </td>
+                        <td>
+                            <?php if (!empty($row['submission_id'])): ?>
+                                <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$row['submission_id'])) ?>">
+                                    &#8681; <?= e($row['original_filename']) ?>
+                                </a>
+                                <div class="text-xs text-muted mt-2">Diunggah: <?= e($row['submitted_at']) ?></div>
+                                <?php if (!empty($row['student_note'])): ?>
+                                    <div class="text-xs">Catatan mhs: "<?= e($row['student_note']) ?>"</div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <span class="badge badge-neutral">Belum Mengumpulkan</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if (!empty($row['submission_id'])): ?>
+                                <?= submission_badge((string)$row['status']) ?>
+                            <?php else: ?>
+                                <span class="text-xs text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if (!empty($row['submission_id'])): ?>
+                                <form method="POST" style="min-width:340px;">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="grade_submission">
+                                    <input type="hidden" name="submission_id" value="<?= (int)$row['submission_id'] ?>">
+                                    <div class="form-row-3" style="gap:8px;margin-bottom:8px;">
+                                        <div>
+                                            <label style="font-size:11px;">Pretest</label>
+                                            <input type="number" step="0.5" min="0" max="100" name="pretest_score" value="<?= e($row['pretest_score'] !== null ? (string)$row['pretest_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
+                                        </div>
+                                        <div>
+                                            <label style="font-size:11px;">Praktikum</label>
+                                            <input type="number" step="0.5" min="0" max="100" name="practice_score" value="<?= e($row['practice_score'] !== null ? (string)$row['practice_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
+                                        </div>
+                                        <div>
+                                            <label style="font-size:11px;">Laporan</label>
+                                            <input type="number" step="0.5" min="0" max="100" name="report_score" value="<?= e($row['report_score'] !== null ? (string)$row['report_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
+                                        </div>
+                                    </div>
+                                    <input type="text" name="asprak_feedback" value="<?= e($row['asprak_feedback'] ?? '') ?>" placeholder="Tulis feedback koreksi / arahan revisi..." style="margin-bottom:8px;padding:6px 8px;font-size:12.5px;">
+                                    <div class="flex gap-2">
+                                        <button type="submit" name="status" value="graded" class="btn btn-primary btn-sm">Simpan Nilai</button>
+                                        <button type="submit" name="status" value="revision" class="btn btn-warning btn-sm">Minta Revisi</button>
+                                    </div>
+                                </form>
+                            <?php else: ?>
+                                <span class="text-xs text-muted">Menunggu praktikan mengunggah laporan.</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$submissions): ?>
+                    <tr><td colspan="4" class="empty-state">Belum ada modul atau praktikan pada kelas ini.</td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3>2. Input Nilai Responsi &amp; Ajukan Validasi ke Dosen (<?= e($selectedClass['dosen_name']) ?>)</h3>
+            <p>
+                Bobot kelas: Pretest <?= (int)$selectedClass['weight_pretest'] ?>%, Praktikum <?= (int)$selectedClass['weight_practice'] ?>%,
+                Laporan <?= (int)$selectedClass['weight_report'] ?>%, Responsi <?= (int)$selectedClass['weight_responsi'] ?>%.
+            </p>
+        </div>
+        <form method="POST">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="submit_all_to_dosen">
+            <button type="submit" class="btn btn-success btn-sm">Ajukan Semua ke Dosen</button>
+        </form>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th>Praktikan</th>
+                    <th>Rata-rata Pre / Prak / Lap</th>
+                    <th>Input Nilai Responsi</th>
+                    <th>Nilai Akhir</th>
+                    <th>Status Validasi Dosen</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($enrollments as $en): ?>
+                    <tr>
+                        <td>
+                            <div class="font-bold"><?= e($en['student_name']) ?></div>
+                            <div class="text-xs text-muted"><?= e($en['nim_nip']) ?></div>
+                        </td>
+                        <td class="text-sm">
+                            <?= $en['avg_pretest'] !== null ? number_format((float)$en['avg_pretest'], 1) : '-' ?> /
+                            <?= $en['avg_practice'] !== null ? number_format((float)$en['avg_practice'], 1) : '-' ?> /
+                            <?= $en['avg_report'] !== null ? number_format((float)$en['avg_report'], 1) : '-' ?>
+                        </td>
+                        <td>
+                            <?php if ($en['validation_status'] === 'approved'): ?>
+                                <strong class="score-pill"><?= $en['responsi_score'] !== null ? number_format((float)$en['responsi_score'], 1) : '-' ?></strong>
+                                <span class="text-xs text-muted">(Terkunci)</span>
+                            <?php else: ?>
+                                <form method="POST" class="flex items-center gap-2">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="save_responsi_and_submit">
+                                    <input type="hidden" name="enrollment_id" value="<?= (int)$en['id'] ?>">
+                                    <input type="number" step="0.5" min="0" max="100" name="responsi_score" value="<?= e($en['responsi_score'] !== null ? (string)$en['responsi_score'] : '') ?>" placeholder="0-100" style="width:90px;padding:6px 8px;">
+                                    <button type="submit" class="btn btn-outline btn-sm">Simpan</button>
+                                    <button type="submit" name="submit_to_dosen" value="1" class="btn btn-primary btn-sm">Ajukan</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if ($en['final_score'] !== null): ?>
+                                <strong class="score-pill"><?= number_format((float)$en['final_score'], 2) ?></strong>
+                                <span class="grade-chip <?= e(grade_css_class($en['final_grade'])) ?>"><?= e($en['final_grade']) ?></span>
+                            <?php else: ?>
+                                <span class="text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?= validation_badge((string)$en['validation_status']) ?>
+                            <?php if (!empty($en['dosen_note'])): ?>
+                                <div class="text-xs text-muted mt-2">Catatan Dosen: <?= e($en['dosen_note']) ?></div>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php render_footer(); ?>
