@@ -7,15 +7,21 @@ require_once __DIR__ . '/../includes/grading.php';
 $user = require_role('dosen');
 $pdo = get_db();
 $dosenId = (int)$user['id'];
+$selectedSem = get_selected_semester_id($pdo);
 
-$stmtClasses = $pdo->prepare(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name
-     FROM classes cl
-     INNER JOIN courses co ON co.id = cl.course_id
-     WHERE cl.dosen_id = ?
-     ORDER BY cl.id ASC'
-);
-$stmtClasses->execute([$dosenId]);
+$clsSql = 'SELECT cl.*, co.code AS course_code, co.name AS course_name, s.name AS semester_name
+           FROM classes cl
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters s ON s.id = co.semester_id
+           WHERE cl.dosen_id = ?';
+$clsParams = [$dosenId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY cl.id ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $classes = $stmtClasses->fetchAll();
 
 $selectedClassId = (int)($_GET['class_id'] ?? ($classes[0]['id'] ?? 0));
@@ -53,10 +59,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $title = trim((string)($_POST['title'] ?? ''));
         $desc = trim((string)($_POST['description'] ?? ''));
         $deadline = trim((string)($_POST['deadline'] ?? ''));
+        $starterRepoInput = trim((string)($_POST['starter_repo_url'] ?? ''));
 
         if ($title === '') {
             set_flash('error', 'Judul modul praktikum wajib diisi.');
             redirect('dosen/modules.php?class_id=' . $selectedClassId);
+        }
+
+        $starterRepoUrl = null;
+        if ($starterRepoInput !== '') {
+            $parsed = parse_github_repo_url($starterRepoInput);
+            if (!$parsed) {
+                set_flash('error', 'Format Link Repo Starter GitHub tidak valid. Contoh: https://github.com/org/starter-modul');
+                redirect('dosen/modules.php?class_id=' . $selectedClassId);
+            }
+            $starterRepoUrl = $parsed['url'];
         }
 
         $filePath = null;
@@ -71,9 +88,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
             $origName = $upload['original_name'];
         }
 
-        $stmt = $pdo->prepare('INSERT INTO modules (class_id, meeting_no, title, description, file_path, original_filename, deadline, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->execute([$selectedClassId, $meetingNo, $title, $desc, $filePath, $origName, $deadline !== '' ? str_replace('T', ' ', $deadline) : null, $dosenId]);
-        set_flash('success', 'Modul praktikum baru berhasil ditambahkan.');
+        $stmt = $pdo->prepare('INSERT INTO modules (class_id, meeting_no, title, description, file_path, original_filename, starter_repo_url, deadline, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$selectedClassId, $meetingNo, $title, $desc, $filePath, $origName, $starterRepoUrl, $deadline !== '' ? str_replace('T', ' ', $deadline) : null, $dosenId]);
+        set_flash('success', 'Modul praktikum baru berhasil dipublikasikan.');
+        redirect('dosen/modules.php?class_id=' . $selectedClassId);
+    }
+
+    if ($action === 'update_starter_repo') {
+        $moduleId = (int)($_POST['module_id'] ?? 0);
+        $starterRepoInput = trim((string)($_POST['starter_repo_url'] ?? ''));
+        $starterRepoUrl = null;
+        if ($starterRepoInput !== '') {
+            $parsed = parse_github_repo_url($starterRepoInput);
+            if (!$parsed) {
+                set_flash('error', 'Format URL Repo GitHub tidak valid.');
+                redirect('dosen/modules.php?class_id=' . $selectedClassId);
+            }
+            $starterRepoUrl = $parsed['url'];
+        }
+        $pdo->prepare('UPDATE modules SET starter_repo_url = ? WHERE id = ? AND class_id = ?')
+            ->execute([$starterRepoUrl, $moduleId, $selectedClassId]);
+        set_flash('success', 'Link Repo Starter GitHub modul berhasil diperbarui.');
         redirect('dosen/modules.php?class_id=' . $selectedClassId);
     }
 }
@@ -90,17 +125,22 @@ if ($selectedClass) {
     $modules = $stmtMod->fetchAll();
 }
 
-render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
+render_header(
+    t('nav_dosen_modules'),
+    $user,
+    'dosen/modules.php',
+    t('d_mod_sub')
+);
 ?>
 
 <div class="card">
     <div class="card-body">
         <form method="GET" class="flex items-center gap-3 flex-wrap">
-            <label style="margin:0;">Pilih Kelas Praktikum:</label>
-            <select name="class_id" onchange="this.form.submit()" style="max-width:420px;">
+            <label style="margin:0;"><?= e(t('select_class')) ?>:</label>
+            <select name="class_id" onchange="this.form.submit()" style="max-width:440px;">
                 <?php foreach ($classes as $cl): ?>
                     <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $selectedClassId ? 'selected' : '' ?>>
-                        <?= e($cl['course_code']) ?> — <?= e($cl['course_name']) ?> (<?= e($cl['class_name']) ?>)
+                        [<?= e($cl['semester_name']) ?>] <?= e($cl['course_code']) ?> — <?= e($cl['class_name']) ?>
                     </option>
                 <?php endforeach; ?>
             </select>
@@ -113,8 +153,8 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
     <div class="card">
         <div class="card-header">
             <div>
-                <h3>Komposisi Bobot Nilai Akhir</h3>
-                <p>Total bobot 4 komponen harus berjumlah <strong>100%</strong>.</p>
+                <h3><?= e(t('d_mod_weights_title')) ?></h3>
+                <p><?= e(t('d_mod_weights_sub')) ?></p>
             </div>
         </div>
         <div class="card-body">
@@ -123,25 +163,25 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
                 <input type="hidden" name="action" value="update_weights">
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Bobot Pretest (%)</label>
+                        <label><?= e(t('grades_col_pretest')) ?> (%)</label>
                         <input type="number" name="weight_pretest" min="0" max="100" value="<?= (int)$selectedClass['weight_pretest'] ?>" required>
                     </div>
                     <div class="form-group">
-                        <label>Bobot Praktikum / Keaktifan (%)</label>
+                        <label><?= e(t('grades_col_practice')) ?> (%)</label>
                         <input type="number" name="weight_practice" min="0" max="100" value="<?= (int)$selectedClass['weight_practice'] ?>" required>
                     </div>
                 </div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Bobot Laporan Mingguan (%)</label>
+                        <label><?= e(t('grades_col_report')) ?> (%)</label>
                         <input type="number" name="weight_report" min="0" max="100" value="<?= (int)$selectedClass['weight_report'] ?>" required>
                     </div>
                     <div class="form-group">
-                        <label>Bobot Responsi / UAP (%)</label>
+                        <label><?= e(l('Responsi / UAP (%)', 'Practical Exam (%)')) ?></label>
                         <input type="number" name="weight_responsi" min="0" max="100" value="<?= (int)$selectedClass['weight_responsi'] ?>" required>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-primary">Simpan Bobot &amp; Hitung Ulang Nilai</button>
+                <button type="submit" class="btn btn-primary"><?= e(t('d_mod_save_weights')) ?></button>
             </form>
         </div>
     </div>
@@ -149,8 +189,8 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
     <div class="card">
         <div class="card-header">
             <div>
-                <h3>Tambah Modul &amp; Slot Laporan</h3>
-                <p>Unggah file panduan modul (PDF/DOCX/TXT/ZIP) dan tentukan batas waktu laporan.</p>
+                <h3><?= e(t('d_mod_add_title')) ?></h3>
+                <p><?= e(t('d_mod_add_sub')) ?></p>
             </div>
         </div>
         <div class="card-body">
@@ -159,27 +199,31 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
                 <input type="hidden" name="action" value="create_module">
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Pertemuan Ke-</label>
+                        <label><?= e(l('Pertemuan Ke-', 'Meeting #')) ?></label>
                         <input type="number" name="meeting_no" min="1" max="16" value="<?= count($modules) + 1 ?>" required>
                     </div>
                     <div class="form-group">
-                        <label>Batas Waktu Laporan</label>
+                        <label><?= e(l('Batas Waktu Pengumpulan', 'Submission Deadline')) ?></label>
                         <input type="datetime-local" name="deadline">
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>Judul Modul</label>
-                    <input type="text" name="title" placeholder="mis. Modul 3: Koneksi Database PDO & CRUD" required>
+                    <label><?= e(l('Judul Modul', 'Module Title')) ?></label>
+                    <input type="text" name="title" placeholder="e.g. Module 3: PDO & CRUD" required>
                 </div>
                 <div class="form-group">
-                    <label>Deskripsi / Instruksi Tugas</label>
-                    <textarea name="description" placeholder="Jelaskan capaian praktikum dan format laporan yang diminta..."></textarea>
+                    <label><?= e(l('Link Repo Starter / Modul GitHub', 'GitHub Starter / Module Repo URL')) ?> (<?= e(t('optional')) ?>)</label>
+                    <input type="text" name="starter_repo_url" placeholder="https://github.com/org/starter-module-3">
                 </div>
                 <div class="form-group">
-                    <label>File Materi Modul (Opsional, max 10 MB)</label>
+                    <label><?= e(l('Deskripsi / Instruksi Tugas', 'Description / Task Instructions')) ?></label>
+                    <textarea name="description" placeholder="<?= e(l('Jelaskan capaian praktikum dan instruksi pengumpulan tugas...', 'Describe lab goals and submission guidelines...')) ?>"></textarea>
+                </div>
+                <div class="form-group">
+                    <label><?= e(l('File Materi Modul', 'Module Material File')) ?> (<?= e(t('optional')) ?>, max 10 MB)</label>
                     <input type="file" name="module_file">
                 </div>
-                <button type="submit" class="btn btn-primary">+ Publikasikan Modul</button>
+                <button type="submit" class="btn btn-primary"><?= e(t('d_mod_publish')) ?></button>
             </form>
         </div>
     </div>
@@ -188,37 +232,49 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Daftar Modul — <?= e($selectedClass['course_code']) ?> (<?= e($selectedClass['class_name']) ?>)</h3>
-            <p>Progres pengumpulan laporan dan pengoreksian oleh Asprak.</p>
+            <h3><?= e(l('Daftar Modul', 'Module List')) ?> — <?= e($selectedClass['course_code']) ?> (<?= e($selectedClass['class_name']) ?>)</h3>
+            <p><?= e(l('Anda dapat memperbarui tautan Repo Starter GitHub kapan saja langsung dari tabel.', 'You can update the GitHub Starter Repo URL anytime directly from the table.')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Pertemuan</th>
-                    <th>Judul &amp; Deskripsi Modul</th>
-                    <th>File Materi</th>
-                    <th>Deadline Laporan</th>
-                    <th>Progres Laporan</th>
+                    <th>#</th>
+                    <th><?= e(t('grades_col_module')) ?></th>
+                    <th><?= e(l('Materi & Repo Starter GitHub', 'Material & GitHub Starter Repo')) ?></th>
+                    <th>Deadline</th>
+                    <th><?= e(l('Progres', 'Progress')) ?></th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($modules as $m): ?>
                     <tr>
-                        <td><span class="badge badge-neutral">Pertemuan <?= (int)$m['meeting_no'] ?></span></td>
+                        <td><span class="badge badge-neutral">P<?= (int)$m['meeting_no'] ?></span></td>
                         <td>
                             <div class="font-bold"><?= e($m['title']) ?></div>
                             <div class="text-xs text-muted"><?= e($m['description']) ?></div>
                         </td>
                         <td>
-                            <?php if (!empty($m['file_path'])): ?>
-                                <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>">Unduh Materi</a>
-                            <?php else: ?>
-                                <span class="text-xs text-muted">Tidak ada lampiran</span>
-                            <?php endif; ?>
+                            <div class="flex gap-2 flex-wrap mb-2">
+                                <?php if (!empty($m['file_path'])): ?>
+                                    <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>">Unduh Materi</a>
+                                <?php endif; ?>
+                                <?php if (!empty($m['starter_repo_url'])): ?>
+                                    <a class="btn btn-outline btn-sm" href="<?= e($m['starter_repo_url']) ?>" target="_blank" rel="noopener">
+                                        <?= render_svg_icon('github') ?> Repo Starter
+                                    </a>
+                                <?php endif; ?>
+                            </div>
+                            <form method="POST" class="flex items-center gap-2">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="update_starter_repo">
+                                <input type="hidden" name="module_id" value="<?= (int)$m['id'] ?>">
+                                <input type="text" name="starter_repo_url" value="<?= e($m['starter_repo_url'] ?? '') ?>" placeholder="https://github.com/..." style="width:190px;padding:4px 8px;font-size:11.5px;">
+                                <button type="submit" class="btn btn-outline btn-sm"><?= e(t('save')) ?></button>
+                            </form>
                         </td>
-                        <td class="text-sm"><?= e($m['deadline'] ?: '-') ?></td>
+                        <td class="text-xs mono"><?= e($m['deadline'] ?: '-') ?></td>
                         <td>
                             <span class="badge badge-info"><?= (int)$m['total_submitted'] ?> Terkumpul</span>
                             <span class="badge badge-success"><?= (int)$m['total_graded'] ?> Dinilai</span>
@@ -232,6 +288,8 @@ render_header('Modul Praktikum & Bobot Penilaian', $user, 'dosen/modules.php');
         </table>
     </div>
 </div>
+<?php else: ?>
+    <div class="card"><div class="empty-state">Tidak ada kelas yang Anda ampu pada semester yang dipilih.</div></div>
 <?php endif; ?>
 
 <?php render_footer(); ?>

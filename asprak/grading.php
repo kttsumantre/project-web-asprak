@@ -8,15 +8,21 @@ $user = require_role('asprak');
 $pdo = get_db();
 $asprakId = (int)$user['id'];
 
-$stmtClasses = $pdo->prepare(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name, d.name AS dosen_name
-     FROM classes cl
-     INNER JOIN courses co ON co.id = cl.course_id
-     INNER JOIN users d ON d.id = cl.dosen_id
-     WHERE cl.asprak_id = ?
-     ORDER BY cl.id ASC'
-);
-$stmtClasses->execute([$asprakId]);
+$selectedSem = get_selected_semester_id($pdo);
+$clsSql = 'SELECT cl.*, co.code AS course_code, co.name AS course_name, s.name AS semester_name, d.name AS dosen_name
+           FROM classes cl
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters s ON s.id = co.semester_id
+           INNER JOIN users d ON d.id = cl.dosen_id
+           WHERE (cl.asprak_id = ? OR EXISTS (SELECT 1 FROM class_asprak ca WHERE ca.class_id = cl.id AND ca.asprak_id = ?))';
+$clsParams = [$asprakId, $asprakId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY cl.id ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $classes = $stmtClasses->fetchAll();
 
 $selectedClassId = (int)($_GET['class_id'] ?? ($classes[0]['id'] ?? 0));
@@ -120,7 +126,9 @@ if ($selectedClass) {
     if ($selectedModuleId > 0) {
         $stmtSub = $pdo->prepare(
             'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
-                    s.id AS submission_id, s.original_filename, s.student_note, s.submitted_at,
+                    s.id AS submission_id, s.file_path, s.original_filename,
+                    s.repo_url, s.repo_full_name, s.repo_last_commit_at, s.repo_commit_count, s.repo_submission_status,
+                    s.student_note, s.submitted_at,
                     s.pretest_score, s.practice_score, s.report_score, s.asprak_feedback, s.status
              FROM enrollments e
              INNER JOIN users u ON u.id = e.praktikan_id
@@ -146,13 +154,13 @@ if ($selectedClass) {
     $enrollments = $stmtEn->fetchAll();
 }
 
-render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.php');
+render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'));
 ?>
 
 <div class="card">
     <div class="card-body">
         <form method="GET" class="flex items-center gap-3 flex-wrap">
-            <label style="margin:0;">Kelas:</label>
+            <label style="margin:0;"><?= e(t('select_class')) ?>:</label>
             <select name="class_id" onchange="this.form.submit()" style="max-width:340px;">
                 <?php foreach ($classes as $cl): ?>
                     <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $selectedClassId ? 'selected' : '' ?>>
@@ -162,7 +170,7 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
             </select>
 
             <?php if ($modules): ?>
-                <label style="margin:0;">Modul:</label>
+                <label style="margin:0;"><?= e(t('select_module')) ?>:</label>
                 <select name="module_id" onchange="this.form.submit()" style="max-width:340px;">
                     <?php foreach ($modules as $m): ?>
                         <option value="<?= (int)$m['id'] ?>" <?= (int)$m['id'] === $selectedModuleId ? 'selected' : '' ?>>
@@ -179,18 +187,18 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>1. Koreksi Laporan &amp; Input Nilai Per Modul</h3>
-            <p>Unduh laporan yang diunggah praktikan, masukkan nilai (0–100), dan berikan feedback atau permintaan revisi.</p>
+            <h3><?= e(t('a_grade_sec1_title')) ?></h3>
+            <p><?= e(t('a_grade_sec1_sub')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Praktikan</th>
-                    <th>File Laporan &amp; Catatan</th>
-                    <th>Status</th>
-                    <th>Form Penilaian Asprak (Pretest / Praktikum / Laporan / Feedback)</th>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th><?= e(t('col_reports')) ?></th>
+                    <th><?= e(t('status')) ?></th>
+                    <th><?= e(l('Form Penilaian Asprak (Pretest / Praktikum / Laporan / Feedback)', 'Assistant Grading Form (Pretest / Lab Work / Report / Feedback)')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -207,10 +215,24 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
                         </td>
                         <td>
                             <?php if (!empty($row['submission_id'])): ?>
-                                <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$row['submission_id'])) ?>">
-                                    &#8681; <?= e($row['original_filename']) ?>
-                                </a>
-                                <div class="text-xs text-muted mt-2">Diunggah: <?= e($row['submitted_at']) ?></div>
+                                <?php if (!empty($row['repo_url'])): ?>
+                                    <div class="mb-2">
+                                        <a class="github-badge-link" href="<?= e($row['repo_url']) ?>" target="_blank" rel="noopener">
+                                            <?= render_svg_icon('github') ?>
+                                            <span><?= e($row['repo_full_name'] ?: 'Repo GitHub') ?></span>
+                                        </a>
+                                        <?= repo_status_badge($row['repo_submission_status'] ?? null) ?>
+                                        <div class="text-xs text-muted mono mt-1">
+                                            <?= (int)($row['repo_commit_count'] ?? 0) ?> commits &bull; Last: <?= e($row['repo_last_commit_at'] ?: '-') ?>
+                                        </div>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (!empty($row['file_path'])): ?>
+                                    <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$row['submission_id'])) ?>">
+                                        &#8681; <?= e($row['original_filename']) ?>
+                                    </a>
+                                <?php endif; ?>
+                                <div class="text-xs text-muted mt-1">Diunggah: <?= e($row['submitted_at']) ?></div>
                                 <?php if (!empty($row['student_note'])): ?>
                                     <div class="text-xs">Catatan mhs: "<?= e($row['student_note']) ?>"</div>
                                 <?php endif; ?>
@@ -233,32 +255,32 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
                                     <input type="hidden" name="submission_id" value="<?= (int)$row['submission_id'] ?>">
                                     <div class="form-row-3" style="gap:8px;margin-bottom:8px;">
                                         <div>
-                                            <label style="font-size:11px;">Pretest</label>
+                                            <label style="font-size:11px;"><?= e(t('grades_col_pretest')) ?></label>
                                             <input type="number" step="0.5" min="0" max="100" name="pretest_score" value="<?= e($row['pretest_score'] !== null ? (string)$row['pretest_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
                                         </div>
                                         <div>
-                                            <label style="font-size:11px;">Praktikum</label>
+                                            <label style="font-size:11px;"><?= e(t('grades_col_practice')) ?></label>
                                             <input type="number" step="0.5" min="0" max="100" name="practice_score" value="<?= e($row['practice_score'] !== null ? (string)$row['practice_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
                                         </div>
                                         <div>
-                                            <label style="font-size:11px;">Laporan</label>
+                                            <label style="font-size:11px;"><?= e(t('grades_col_report')) ?></label>
                                             <input type="number" step="0.5" min="0" max="100" name="report_score" value="<?= e($row['report_score'] !== null ? (string)$row['report_score'] : '') ?>" placeholder="0-100" style="padding:6px 8px;">
                                         </div>
                                     </div>
-                                    <input type="text" name="asprak_feedback" value="<?= e($row['asprak_feedback'] ?? '') ?>" placeholder="Tulis feedback koreksi / arahan revisi..." style="margin-bottom:8px;padding:6px 8px;font-size:12.5px;">
+                                    <input type="text" name="asprak_feedback" value="<?= e($row['asprak_feedback'] ?? '') ?>" placeholder="<?= e(l('Tulis feedback koreksi / arahan revisi...', 'Write review feedback or revision guidance...')) ?>" style="margin-bottom:8px;padding:6px 8px;font-size:12.5px;">
                                     <div class="flex gap-2">
-                                        <button type="submit" name="status" value="graded" class="btn btn-primary btn-sm">Simpan Nilai</button>
-                                        <button type="submit" name="status" value="revision" class="btn btn-warning btn-sm">Minta Revisi</button>
+                                        <button type="submit" name="status" value="graded" class="btn btn-primary btn-sm"><?= e(t('a_grade_save_score')) ?></button>
+                                        <button type="submit" name="status" value="revision" class="btn btn-warning btn-sm"><?= e(t('a_grade_req_rev')) ?></button>
                                     </div>
                                 </form>
                             <?php else: ?>
-                                <span class="text-xs text-muted">Menunggu praktikan mengunggah laporan.</span>
+                                <span class="text-xs text-muted"><?= e(l('Menunggu praktikan mengumpulkan tugas.', 'Waiting for student submission.')) ?></span>
                             <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$submissions): ?>
-                    <tr><td colspan="4" class="empty-state">Belum ada modul atau praktikan pada kelas ini.</td></tr>
+                    <tr><td colspan="4" class="empty-state"><?= e(t('no_data')) ?></td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
@@ -268,27 +290,27 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>2. Input Nilai Responsi &amp; Ajukan Validasi ke Dosen (<?= e($selectedClass['dosen_name']) ?>)</h3>
+            <h3><?= e(t('a_grade_sec2_title')) ?> (<?= e($selectedClass['dosen_name']) ?>)</h3>
             <p>
-                Bobot kelas: Pretest <?= (int)$selectedClass['weight_pretest'] ?>%, Praktikum <?= (int)$selectedClass['weight_practice'] ?>%,
-                Laporan <?= (int)$selectedClass['weight_report'] ?>%, Responsi <?= (int)$selectedClass['weight_responsi'] ?>%.
+                <?= e(t('col_weights')) ?>: Pre <?= (int)$selectedClass['weight_pretest'] ?>%, Lab <?= (int)$selectedClass['weight_practice'] ?>%,
+                Rep <?= (int)$selectedClass['weight_report'] ?>%, Exam <?= (int)$selectedClass['weight_responsi'] ?>%.
             </p>
         </div>
         <form method="POST">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="submit_all_to_dosen">
-            <button type="submit" class="btn btn-success btn-sm">Ajukan Semua ke Dosen</button>
+            <button type="submit" class="btn btn-success btn-sm"><?= e(t('a_grade_submit_all')) ?></button>
         </form>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Praktikan</th>
-                    <th>Rata-rata Pre / Prak / Lap</th>
-                    <th>Input Nilai Responsi</th>
-                    <th>Nilai Akhir</th>
-                    <th>Status Validasi Dosen</th>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th>Avg Pre / Lab / Rep</th>
+                    <th><?= e(l('Input Nilai Responsi', 'Practical Exam Score')) ?></th>
+                    <th><?= e(t('col_final_grade')) ?></th>
+                    <th><?= e(t('col_grade_validation')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -318,8 +340,8 @@ render_header('Koreksi Laporan & Penilaian Praktikan', $user, 'asprak/grading.ph
                                     <input type="hidden" name="action" value="save_responsi_and_submit">
                                     <input type="hidden" name="enrollment_id" value="<?= (int)$en['id'] ?>">
                                     <input type="number" step="0.5" min="0" max="100" name="responsi_score" value="<?= e($en['responsi_score'] !== null ? (string)$en['responsi_score'] : '') ?>" placeholder="0-100" style="width:90px;padding:6px 8px;">
-                                    <button type="submit" class="btn btn-outline btn-sm">Simpan</button>
-                                    <button type="submit" name="submit_to_dosen" value="1" class="btn btn-primary btn-sm">Ajukan</button>
+                                    <button type="submit" class="btn btn-outline btn-sm"><?= e(t('save')) ?></button>
+                                    <button type="submit" name="submit_to_dosen" value="1" class="btn btn-primary btn-sm"><?= e(t('a_grade_submit_one')) ?></button>
                                 </form>
                             <?php endif; ?>
                         </td>

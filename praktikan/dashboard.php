@@ -8,24 +8,30 @@ $user = require_role('praktikan');
 $pdo = get_db();
 $praktikanId = (int)$user['id'];
 
-$stmtClasses = $pdo->prepare(
-    'SELECT e.*, cl.class_name, cl.room, cl.schedule_day, cl.schedule_time,
-            co.code AS course_code, co.name AS course_name,
-            d.name AS dosen_name, a.name AS asprak_name, a.github_username AS asprak_gh, a.github_avatar_url AS asprak_avatar,
-            (SELECT COUNT(*) FROM sessions s WHERE s.class_id = cl.id) AS total_sessions,
-            (SELECT COUNT(*) FROM attendances att INNER JOIN sessions s ON s.id = att.session_id WHERE s.class_id = cl.id AND att.praktikan_id = e.praktikan_id AND att.status = "hadir" AND att.validation_status = "approved") AS hadir_count,
-            (SELECT COUNT(*) FROM attendances att INNER JOIN sessions s ON s.id = att.session_id WHERE s.class_id = cl.id AND att.praktikan_id = e.praktikan_id AND att.validation_status = "pending") AS pending_att_count,
-            (SELECT COUNT(*) FROM modules m WHERE m.class_id = cl.id) AS total_modules,
-            (SELECT COUNT(*) FROM submissions sub INNER JOIN modules m ON m.id = sub.module_id WHERE m.class_id = cl.id AND sub.praktikan_id = e.praktikan_id) AS submitted_modules
-     FROM enrollments e
-     INNER JOIN classes cl ON cl.id = e.class_id
-     INNER JOIN courses co ON co.id = cl.course_id
-     INNER JOIN users d ON d.id = cl.dosen_id
-     INNER JOIN users a ON a.id = cl.asprak_id
-     WHERE e.praktikan_id = ?
-     ORDER BY co.code ASC'
-);
-$stmtClasses->execute([$praktikanId]);
+$selectedSem = get_selected_semester_id($pdo);
+$clsSql = 'SELECT e.*, cl.class_name, cl.room, cl.schedule_day, cl.schedule_time,
+                  co.code AS course_code, co.name AS course_name, sem.name AS semester_name,
+                  d.name AS dosen_name, a.name AS asprak_name, a.github_username AS asprak_gh, a.github_avatar_url AS asprak_avatar,
+                  (SELECT COUNT(*) FROM sessions s WHERE s.class_id = cl.id) AS total_sessions,
+                  (SELECT COUNT(*) FROM attendances att INNER JOIN sessions s ON s.id = att.session_id WHERE s.class_id = cl.id AND att.praktikan_id = e.praktikan_id AND att.status = "hadir" AND att.validation_status = "approved") AS hadir_count,
+                  (SELECT COUNT(*) FROM attendances att INNER JOIN sessions s ON s.id = att.session_id WHERE s.class_id = cl.id AND att.praktikan_id = e.praktikan_id AND att.validation_status = "pending") AS pending_att_count,
+                  (SELECT COUNT(*) FROM modules m WHERE m.class_id = cl.id) AS total_modules,
+                  (SELECT COUNT(*) FROM submissions sub INNER JOIN modules m ON m.id = sub.module_id WHERE m.class_id = cl.id AND sub.praktikan_id = e.praktikan_id) AS submitted_modules
+           FROM enrollments e
+           INNER JOIN classes cl ON cl.id = e.class_id
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters sem ON sem.id = co.semester_id
+           INNER JOIN users d ON d.id = cl.dosen_id
+           INNER JOIN users a ON a.id = cl.asprak_id
+           WHERE e.praktikan_id = ?';
+$clsParams = [$praktikanId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY co.code ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $myClasses = $stmtClasses->fetchAll();
 
 $totalSessions = array_sum(array_column($myClasses, 'total_sessions'));
@@ -55,10 +61,10 @@ $openSessions = $stmtOpen->fetchAll();
 $hasGithub = !empty($user['github_username']);
 
 render_header(
-    'Beranda Praktikan',
+    t('p_dash_title'),
     $user,
     'praktikan/dashboard.php',
-    'Pantau jadwal praktikum, lakukan absensi foto wajah + TTD + GPS, unggah laporan, dan lihat nilai secara transparan.'
+    t('p_dash_sub')
 );
 ?>
 
@@ -67,57 +73,57 @@ render_header(
         <?= render_avatar($user, 'avatar-lg') ?>
         <div>
             <h2><?= e(greeting_by_hour()) ?>, <?= e($user['name']) ?></h2>
-            <p><?= e($user['nim_nip']) ?> &bull; <?= count($myClasses) ?> kelas aktif &bull; Kehadiran sah <?= $attendancePct ?>%</p>
+            <p><?= e(t('p_dash_hero_meta', ['nim' => $user['nim_nip'], 'classes' => count($myClasses), 'pct' => $attendancePct])) ?></p>
         </div>
     </div>
     <div class="hero-welcome-actions">
         <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-accent">
-            <?= render_svg_icon('camera') ?> Absen Sekarang
+            <?= render_svg_icon('camera') ?> <?= e(t('p_dash_btn_checkin')) ?>
         </a>
-        <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-outline">Upload Laporan</a>
+        <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-outline"><?= e(t('p_dash_btn_upload')) ?></a>
     </div>
 </section>
 
 <div class="guide-banner" data-guide-key="praktikan_v1">
     <div class="guide-header">
         <div>
-            <h3>Baru pertama kali masuk? Ikuti 4 langkah ini</h3>
-            <p>Semua kebutuhan praktikum Anda sudah dikelompokkan berurutan agar tidak membingungkan.</p>
+            <h3><?= e(t('p_guide_title')) ?></h3>
+            <p><?= e(t('p_guide_sub')) ?></p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('praktikan_v1')">Sembunyikan</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('praktikan_v1')"><?= e(t('hide')) ?></button>
     </div>
     <div class="guide-steps">
         <div class="guide-step <?= $hasGithub ? 'done' : '' ?>">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 1 <?= $hasGithub ? '&bull; Selesai' : '' ?></span></div>
-                <div class="guide-step-title">Hubungkan Akun GitHub</div>
-                <div class="guide-step-desc">Masukkan username GitHub agar foto profil Anda tampil otomatis.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?><?= $hasGithub ? ' &bull; ' . e(t('done')) : '' ?></span></div>
+                <div class="guide-step-title"><?= e(t('p_guide_1_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('p_guide_1_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('profile.php')) ?>"><?= $hasGithub ? 'Kelola Profil GitHub' : 'Hubungkan GitHub' ?> &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('profile.php')) ?>"><?= e($hasGithub ? t('p_guide_1_cta_done') : t('p_guide_1_cta')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 2</span></div>
-                <div class="guide-step-title">Absen Foto Wajah, GPS &amp; TTD</div>
-                <div class="guide-step-desc">Pilih sesi, ambil foto selfie, izinkan GPS, bubuhkan TTD, lalu tunggu validasi Asprak.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('p_guide_2_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('p_guide_2_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('praktikan/attendance.php')) ?>">Mulai Absen &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('praktikan/attendance.php')) ?>"><?= e(t('p_guide_2_cta')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 3</span></div>
-                <div class="guide-step-title">Unduh Modul &amp; Upload Laporan</div>
-                <div class="guide-step-desc">Kumpulkan berkas laporan praktikum sebelum deadline dan baca feedback.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('p_guide_3_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('p_guide_3_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('praktikan/submissions.php')) ?>">Lihat Modul &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('praktikan/submissions.php')) ?>"><?= e(t('p_guide_3_cta')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 4</span></div>
-                <div class="guide-step-title">Pantau Nilai Resmi</div>
-                <div class="guide-step-desc">Cek rincian nilai per modul hingga nilai akhir yang divalidasi Dosen.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('p_guide_4_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('p_guide_4_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('praktikan/grades.php')) ?>">Transparansi Nilai &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('praktikan/grades.php')) ?>"><?= e(t('p_guide_4_cta')) ?> &rarr;</a>
         </div>
     </div>
 </div>
@@ -126,17 +132,21 @@ render_header(
 <div class="card" style="border-color:var(--accent-border);background:var(--accent-soft);">
     <div class="card-body flex items-center justify-between flex-wrap gap-3">
         <div>
-            <strong style="color:var(--accent);">Sesi Absensi Sedang Dibuka</strong>
+            <strong style="color:var(--accent);"><?= e(t('p_open_session_title')) ?></strong>
             <div class="text-sm" style="color:var(--ink-secondary);margin-top:2px;">
                 <?php foreach ($openSessions as $os): ?>
                     <?= e($os['course_code']) ?> — <?= e($os['module_title'] ?: $os['session_date']) ?>
-                    (Status Anda:
-                    <strong><?= match ($os['my_val_status']) { 'approved' => 'Hadir Tervalidasi', 'pending' => 'Menunggu Validasi Asprak', 'rejected' => 'Ditolak (Absen Ulang)', default => 'Belum Absen' } ?></strong>)
-                    &nbsp;
+                    (<?= e(t('p_open_session_status')) ?>:
+                    <strong><?= e(match ($os['my_val_status']) {
+                        'approved' => t('badge_att_approved'),
+                        'pending' => t('badge_att_pending'),
+                        'rejected' => t('badge_att_rejected'),
+                        default => t('att_not_checked'),
+                    }) ?></strong>) &nbsp;
                 <?php endforeach; ?>
             </div>
         </div>
-        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-accent btn-sm">Absen (TTD &amp; Lokasi) &rarr;</a>
+        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-accent btn-sm"><?= e(t('p_open_session_btn')) ?> &rarr;</a>
     </div>
 </div>
 <?php endif; ?>
@@ -144,61 +154,61 @@ render_header(
 <div class="stats-grid">
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Kelas Praktikum</span>
+            <span class="stat-label"><?= e(t('p_kpi_classes')) ?></span>
             <span class="stat-icon blue"><?= render_svg_icon('book') ?></span>
         </div>
         <div class="stat-value"><?= count($myClasses) ?></div>
-        <div class="stat-sub">Diikuti semester ini</div>
+        <div class="stat-sub"><?= e(t('p_kpi_classes_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Kehadiran Tervalidasi</span>
+            <span class="stat-label"><?= e(t('p_kpi_attendance')) ?></span>
             <span class="stat-icon green"><?= render_svg_icon('check') ?></span>
         </div>
         <div class="stat-value"><?= $attendancePct ?>%</div>
         <div class="stat-sub">
-            <?= $totalHadir ?>/<?= $totalSessions ?> sah<?= $totalPendingAtt > 0 ? " ({$totalPendingAtt} menunggu validasi)" : '' ?>
+            <?= e(t('p_kpi_attendance_sub', ['hadir' => $totalHadir, 'total' => $totalSessions])) ?><?= $totalPendingAtt > 0 ? ' (' . e(t('p_kpi_pending_att', ['n' => $totalPendingAtt])) . ')' : '' ?>
         </div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Laporan Terkumpul</span>
+            <span class="stat-label"><?= e(t('p_kpi_reports')) ?></span>
             <span class="stat-icon amber"><?= render_svg_icon('upload') ?></span>
         </div>
         <div class="stat-value"><?= $submittedModules ?> / <?= $totalModules ?></div>
-        <div class="stat-sub">Total modul praktikum</div>
+        <div class="stat-sub"><?= e(t('p_kpi_reports_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Nilai Resmi Tervalidasi</span>
+            <span class="stat-label"><?= e(t('p_kpi_grades')) ?></span>
             <span class="stat-icon teal"><?= render_svg_icon('award') ?></span>
         </div>
         <div class="stat-value"><?= $approvedGrades ?></div>
-        <div class="stat-sub">Sudah dikunci oleh Dosen</div>
+        <div class="stat-sub"><?= e(t('p_kpi_grades_sub')) ?></div>
     </div>
 </div>
 
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Kelas Praktikum Saya</h3>
-            <p>Jadwal laboratorium, penanggung jawab, progres laporan, dan status nilai akhir.</p>
+            <h3><?= e(t('p_my_classes_title')) ?></h3>
+            <p><?= e(t('p_my_classes_sub')) ?></p>
         </div>
         <div class="flex gap-2">
-            <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-primary btn-sm">Upload Laporan</a>
-            <a href="<?= e(app_url('praktikan/grades.php')) ?>" class="btn btn-outline btn-sm">Rincian Nilai</a>
+            <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-primary btn-sm"><?= e(t('p_dash_btn_upload')) ?></a>
+            <a href="<?= e(app_url('praktikan/grades.php')) ?>" class="btn btn-outline btn-sm"><?= e(t('p_btn_grade_detail')) ?></a>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Mata Kuliah &amp; Kelas</th>
-                    <th>Jadwal &amp; Lab</th>
-                    <th>Dosen &amp; Asprak</th>
-                    <th>Kehadiran Sah</th>
-                    <th>Laporan</th>
-                    <th>Nilai Akhir</th>
+                    <th><?= e(t('col_course_class')) ?></th>
+                    <th><?= e(t('col_schedule_room')) ?></th>
+                    <th><?= e(t('col_dosen_asprak')) ?></th>
+                    <th><?= e(t('col_attendance')) ?></th>
+                    <th><?= e(t('col_reports')) ?></th>
+                    <th><?= e(t('col_final_grade')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -216,29 +226,29 @@ render_header(
                             <div><?= e($cl['dosen_name']) ?></div>
                             <div class="user-inline mt-1">
                                 <?= render_avatar(['name' => $cl['asprak_name'], 'github_username' => $cl['asprak_gh'], 'github_avatar_url' => $cl['asprak_avatar']], 'avatar-xs') ?>
-                                <span class="text-xs text-muted">Asprak: <?= e($cl['asprak_name']) ?></span>
+                                <span class="text-xs text-muted"><?= e(t('role_asprak')) ?>: <?= e($cl['asprak_name']) ?></span>
                             </div>
                         </td>
                         <td class="text-sm">
-                            <?= (int)$cl['hadir_count'] ?> / <?= (int)$cl['total_sessions'] ?> sesi
+                            <?= (int)$cl['hadir_count'] ?> / <?= (int)$cl['total_sessions'] ?> <?= e(t('sessions_unit')) ?>
                             <?php if ((int)$cl['pending_att_count'] > 0): ?>
-                                <div class="text-xs" style="color:var(--warning);"><?= (int)$cl['pending_att_count'] ?> menunggu validasi</div>
+                                <div class="text-xs" style="color:var(--warning);"><?= e(t('p_kpi_pending_att', ['n' => (int)$cl['pending_att_count']])) ?></div>
                             <?php endif; ?>
                         </td>
-                        <td class="text-sm"><?= (int)$cl['submitted_modules'] ?> / <?= (int)$cl['total_modules'] ?> modul</td>
+                        <td class="text-sm"><?= (int)$cl['submitted_modules'] ?> / <?= (int)$cl['total_modules'] ?> <?= e(t('modules_unit')) ?></td>
                         <td>
                             <?php if ($cl['final_score'] !== null): ?>
                                 <strong class="score-pill"><?= number_format((float)$cl['final_score'], 2) ?></strong>
                                 <span class="grade-chip <?= e(grade_css_class($cl['final_grade'])) ?>"><?= e($cl['final_grade']) ?></span>
                                 <div class="mt-1"><?= validation_badge((string)$cl['validation_status']) ?></div>
                             <?php else: ?>
-                                <span class="text-muted text-sm">Belum tersedia</span>
+                                <span class="text-muted text-sm"><?= e(t('not_available')) ?></span>
                             <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$myClasses): ?>
-                    <tr><td colspan="6" class="empty-state">Anda belum terdaftar pada kelas praktikum mana pun. Hubungi Admin Lab.</td></tr>
+                    <tr><td colspan="6" class="empty-state"><?= e(t('p_my_classes_empty')) ?></td></tr>
                 <?php endif; ?>
             </tbody>
         </table>

@@ -8,26 +8,29 @@ function nav_items_for_role(string $role): array
 {
     return match ($role) {
         'admin' => [
-            ['label' => 'Ringkasan Lab', 'short' => 'Beranda', 'href' => 'admin/dashboard.php', 'icon' => 'grid'],
-            ['label' => 'Manajemen Akun', 'short' => 'Akun', 'href' => 'admin/users.php', 'icon' => 'users'],
-            ['label' => 'MK & Plotting Kelas', 'short' => 'Kelas', 'href' => 'admin/courses.php', 'icon' => 'book'],
-            ['label' => 'Peserta & Rekap CSV', 'short' => 'Rekap', 'href' => 'admin/enrollments.php', 'icon' => 'file'],
+            ['label' => t('nav_admin_dashboard'),   'short' => t('nav_admin_dashboard_short'),   'href' => 'admin/dashboard.php',        'icon' => 'grid'],
+            ['label' => t('nav_admin_semesters'),   'short' => t('nav_admin_semesters_short'),   'href' => 'admin/semesters.php',        'icon' => 'layers'],
+            ['label' => t('nav_admin_users'),       'short' => t('nav_admin_users_short'),       'href' => 'admin/users.php',            'icon' => 'users'],
+            ['label' => t('nav_admin_courses'),     'short' => t('nav_admin_courses_short'),     'href' => 'admin/courses.php',          'icon' => 'book'],
+            ['label' => t('nav_admin_recap'),       'short' => t('nav_admin_recap_short'),       'href' => 'admin/attendance_recap.php', 'icon' => 'calendar'],
+            ['label' => t('nav_admin_enrollments'), 'short' => t('nav_admin_enrollments_short'), 'href' => 'admin/enrollments.php',      'icon' => 'file'],
         ],
         'dosen' => [
-            ['label' => 'Ringkasan Kelas', 'short' => 'Beranda', 'href' => 'dosen/dashboard.php', 'icon' => 'grid'],
-            ['label' => 'Modul & Bobot Nilai', 'short' => 'Modul', 'href' => 'dosen/modules.php', 'icon' => 'book'],
-            ['label' => 'Validasi Nilai & BAP', 'short' => 'Validasi', 'href' => 'dosen/validation.php', 'icon' => 'check'],
+            ['label' => t('nav_dosen_dashboard'),   'short' => t('nav_dosen_dashboard_short'),   'href' => 'dosen/dashboard.php',        'icon' => 'grid'],
+            ['label' => t('nav_dosen_modules'),     'short' => t('nav_dosen_modules_short'),     'href' => 'dosen/modules.php',          'icon' => 'book'],
+            ['label' => t('nav_dosen_validation'),  'short' => t('nav_dosen_validation_short'),  'href' => 'dosen/validation.php',       'icon' => 'check'],
         ],
         'asprak' => [
-            ['label' => 'Ringkasan Tugas', 'short' => 'Beranda', 'href' => 'asprak/dashboard.php', 'icon' => 'grid'],
-            ['label' => 'Presensi, TTD & Validasi', 'short' => 'Absensi', 'href' => 'asprak/sessions.php', 'icon' => 'calendar'],
-            ['label' => 'Koreksi & Penilaian', 'short' => 'Nilai', 'href' => 'asprak/grading.php', 'icon' => 'edit'],
+            ['label' => t('nav_asprak_dashboard'),  'short' => t('nav_asprak_dashboard_short'),  'href' => 'asprak/dashboard.php',       'icon' => 'grid'],
+            ['label' => t('nav_asprak_sessions'),   'short' => t('nav_asprak_sessions_short'),   'href' => 'asprak/sessions.php',        'icon' => 'calendar'],
+            ['label' => t('nav_asprak_recap'),      'short' => t('nav_asprak_recap_short'),      'href' => 'asprak/attendance_recap.php','icon' => 'file'],
+            ['label' => t('nav_asprak_grading'),    'short' => t('nav_asprak_grading_short'),    'href' => 'asprak/grading.php',         'icon' => 'edit'],
         ],
         'praktikan' => [
-            ['label' => 'Beranda Praktikan', 'short' => 'Beranda', 'href' => 'praktikan/dashboard.php', 'icon' => 'grid'],
-            ['label' => 'Absen (Selfie, TTD & GPS)', 'short' => 'Absen', 'href' => 'praktikan/attendance.php', 'icon' => 'camera'],
-            ['label' => 'Modul & Upload Laporan', 'short' => 'Laporan', 'href' => 'praktikan/submissions.php', 'icon' => 'upload'],
-            ['label' => 'Transparansi Nilai', 'short' => 'Nilai', 'href' => 'praktikan/grades.php', 'icon' => 'award'],
+            ['label' => t('nav_praktikan_dashboard'),   'short' => t('nav_praktikan_dashboard_short'),   'href' => 'praktikan/dashboard.php',   'icon' => 'grid'],
+            ['label' => t('nav_praktikan_attendance'),  'short' => t('nav_praktikan_attendance_short'),  'href' => 'praktikan/attendance.php',  'icon' => 'camera'],
+            ['label' => t('nav_praktikan_submissions'), 'short' => t('nav_praktikan_submissions_short'), 'href' => 'praktikan/submissions.php', 'icon' => 'upload'],
+            ['label' => t('nav_praktikan_grades'),      'short' => t('nav_praktikan_grades_short'),      'href' => 'praktikan/grades.php',      'icon' => 'award'],
         ],
         default => [],
     };
@@ -36,16 +39,17 @@ function nav_items_for_role(string $role): array
 function greeting_by_hour(): string
 {
     $h = (int)date('G');
-    if ($h < 11) return 'Selamat pagi';
-    if ($h < 15) return 'Selamat siang';
-    if ($h < 18) return 'Selamat sore';
-    return 'Selamat malam';
+    if ($h < 11) return t('greeting_morning');
+    if ($h < 15) return t('greeting_afternoon');
+    if ($h < 18) return t('greeting_evening');
+    return t('greeting_night');
 }
 
 function render_svg_icon(string $name): string
 {
     return match ($name) {
         'grid'     => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>',
+        'layers'   => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
         'users'    => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
         'book'     => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
         'file'     => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
@@ -61,6 +65,9 @@ function render_svg_icon(string $name): string
         'pen'      => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
         'logout'   => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
         'lab'      => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 9.5V3"/><path d="M8.5 14h7"/></svg>',
+        'print'    => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+        'copy'     => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+        'lock'     => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
         default    => '',
     };
 }
@@ -68,9 +75,20 @@ function render_svg_icon(string $name): string
 function attendance_validation_badge(string $status): string
 {
     return match ($status) {
-        'approved' => '<span class="badge badge-success">Valid &amp; Disetujui</span>',
-        'rejected' => '<span class="badge badge-danger">Ditolak Asprak</span>',
-        default    => '<span class="badge badge-warning">Menunggu Validasi</span>',
+        'approved' => '<span class="badge badge-success">' . e(t('badge_att_approved')) . '</span>',
+        'rejected' => '<span class="badge badge-danger">' . e(t('badge_att_rejected')) . '</span>',
+        default    => '<span class="badge badge-warning">' . e(t('badge_att_pending')) . '</span>',
+    };
+}
+
+function attendance_status_label(string $status): string
+{
+    return match ($status) {
+        'hadir' => t('att_hadir'),
+        'izin'  => t('att_izin'),
+        'sakit' => t('att_sakit'),
+        'alpha' => t('att_alpha'),
+        default => ucfirst($status),
     };
 }
 
@@ -80,11 +98,15 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
     $navItems = nav_items_for_role($user['role']);
     $roleBadgeClass = 'badge-' . e($user['role']);
     $hasGithub = !empty($user['github_username']);
+    $pdo = get_db();
+    $allSemesters = get_all_semesters($pdo);
+    $selectedSem = get_selected_semester_id($pdo);
+
     $GLOBALS['_SIMLAB_NAV_ITEMS'] = $navItems;
     $GLOBALS['_SIMLAB_ACTIVE_HREF'] = $activeHref;
     ?>
 <!DOCTYPE html>
-<html lang="id">
+<html lang="<?= e(current_lang()) ?>">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -94,19 +116,19 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
     <link rel="stylesheet" href="<?= e(app_url('assets/css/app.css')) ?>">
 </head>
 <body>
-<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleMobileSidebar(false)"></div>
+<div class="sidebar-backdrop no-print" id="sidebarBackdrop" onclick="toggleMobileSidebar(false)"></div>
 
 <div class="app-shell">
-    <aside class="sidebar" id="appSidebar">
+    <aside class="sidebar no-print" id="appSidebar">
         <div class="sidebar-top">
-            <a href="<?= e(app_url(role_home($user['role']))) ?>" class="brand-logo-link" title="SIMLAB — Sistem Informasi Manajemen Laboratorium">
-                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB — Sistem Informasi Manajemen Laboratorium" class="brand-logo-img">
+            <a href="<?= e(app_url(role_home($user['role']))) ?>" class="brand-logo-link" title="SIMLAB — <?= e(t('app_subtitle')) ?>">
+                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB" class="brand-logo-img">
             </a>
-            <button type="button" class="sidebar-close-btn" aria-label="Tutup menu" onclick="toggleMobileSidebar(false)">&times;</button>
+            <button type="button" class="sidebar-close-btn" aria-label="<?= e(t('close')) ?>" onclick="toggleMobileSidebar(false)">&times;</button>
         </div>
 
         <nav class="sidebar-nav">
-            <div class="nav-group-label">Menu <?= e(role_label($user['role'])) ?></div>
+            <div class="nav-group-label"><?= e(t('nav_menu_prefix')) ?> <?= e(role_label($user['role'])) ?></div>
             <?php foreach ($navItems as $item): ?>
                 <a class="nav-link <?= $activeHref === $item['href'] ? 'active' : '' ?>" href="<?= e(app_url($item['href'])) ?>">
                     <span class="nav-icon"><?= render_svg_icon($item['icon']) ?></span>
@@ -114,14 +136,21 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
                 </a>
             <?php endforeach; ?>
 
-            <div class="nav-group-label" style="margin-top:14px;">Akun &amp; Integrasi</div>
+            <div class="nav-group-label" style="margin-top:14px;"><?= e(t('nav_account_section')) ?></div>
             <a class="nav-link <?= $activeHref === 'profile.php' ? 'active' : '' ?>" href="<?= e(app_url('profile.php')) ?>">
                 <span class="nav-icon"><?= render_svg_icon('github') ?></span>
-                <span>Profil &amp; GitHub</span>
+                <span><?= e(t('nav_profile_github')) ?></span>
                 <?php if (!$hasGithub && in_array($user['role'], ['asprak', 'praktikan'], true)): ?>
-                    <span class="nav-badge-dot">Belum</span>
+                    <span class="nav-badge-dot"><?= e(t('nav_not_linked')) ?></span>
                 <?php endif; ?>
             </a>
+
+            <?php if (in_array($user['role'], ['asprak', 'admin', 'dosen'], true)): ?>
+                <a class="nav-link <?= $activeHref === 'portfolio.php' ? 'active' : '' ?>" href="<?= e(app_url('portfolio.php')) ?>">
+                    <span class="nav-icon"><?= render_svg_icon('award') ?></span>
+                    <span><?= e(t('nav_portfolio')) ?></span>
+                </a>
+            <?php endif; ?>
         </nav>
 
         <div class="sidebar-profile-card">
@@ -135,16 +164,16 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
                 </div>
             </div>
             <div class="sidebar-profile-actions">
-                <a class="btn btn-outline btn-sm" href="<?= e(app_url('profile.php')) ?>">Profil</a>
-                <a class="btn btn-outline btn-sm" href="<?= e(app_url('logout.php')) ?>">Keluar</a>
+                <a class="btn btn-outline btn-sm" href="<?= e(app_url('profile.php')) ?>"><?= e(t('profile')) ?></a>
+                <a class="btn btn-outline btn-sm" href="<?= e(app_url('logout.php')) ?>"><?= e(t('logout')) ?></a>
             </div>
         </div>
     </aside>
 
     <div class="main-area">
-        <header class="topbar">
+        <header class="topbar no-print">
             <div class="topbar-left">
-                <button type="button" class="mobile-menu-btn" aria-label="Buka menu navigasi" onclick="toggleMobileSidebar(true)">
+                <button type="button" class="mobile-menu-btn" aria-label="Menu" onclick="toggleMobileSidebar(true)">
                     <?= render_svg_icon('menu') ?>
                 </button>
                 <div style="min-width:0;">
@@ -155,19 +184,28 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
                 </div>
             </div>
             <div class="topbar-right">
-                <?php if ($hasGithub): ?>
-                    <a href="<?= e($user['github_profile_url'] ?: ('https://github.com/' . $user['github_username'])) ?>" target="_blank" rel="noopener" class="github-badge-link" title="Profil GitHub terhubung">
-                        <?= render_svg_icon('github') ?>
-                        <span>@<?= e($user['github_username']) ?></span>
-                    </a>
+                <?php if ($allSemesters): ?>
+                    <form method="GET" action="<?= e(app_url('semester_switch.php')) ?>" class="semester-switcher-form" title="<?= e(t('semester_label')) ?>">
+                        <select name="semester_id" class="semester-switcher" onchange="this.form.submit()" aria-label="<?= e(t('semester_label')) ?>">
+                            <option value="all" <?= $selectedSem === 'all' ? 'selected' : '' ?>><?= e(t('all_semesters')) ?></option>
+                            <?php foreach ($allSemesters as $sem): ?>
+                                <option value="<?= (int)$sem['id'] ?>" <?= (string)$selectedSem === (string)$sem['id'] ? 'selected' : '' ?>>
+                                    <?= e($sem['name']) ?><?= (int)$sem['is_active'] === 1 ? ' ★' : '' ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
                 <?php endif; ?>
-                <span class="badge <?= $roleBadgeClass ?>"><?= e(role_label($user['role'])) ?></span>
+
+                <?= render_lang_switcher() ?>
+
+                <span class="badge <?= $roleBadgeClass ?> topbar-role-badge"><?= e(role_label($user['role'])) ?></span>
             </div>
         </header>
 
         <main class="content-wrap">
             <?php if ($flash): ?>
-                <div class="alert alert-<?= e($flash['type']) ?>">
+                <div class="alert alert-<?= e($flash['type']) ?> no-print">
                     <span><?= e($flash['message']) ?></span>
                 </div>
             <?php endif; ?>
@@ -178,16 +216,17 @@ function render_footer(): void
 {
     $navItems = $GLOBALS['_SIMLAB_NAV_ITEMS'] ?? [];
     $activeHref = (string)($GLOBALS['_SIMLAB_ACTIVE_HREF'] ?? '');
+    $bottomItems = array_slice($navItems, 0, 4);
     ?>
         </main>
     </div>
 </div>
 
-<!-- Mobile Bottom Navigation Bar (otomatis tampil di layar HP <= 768px) -->
-<?php if ($navItems): ?>
-<nav class="mobile-bottom-nav" aria-label="Navigasi cepat mobile">
+<!-- Mobile Bottom Navigation Bar -->
+<?php if ($bottomItems): ?>
+<nav class="mobile-bottom-nav no-print" aria-label="Mobile navigation">
     <div class="mobile-bottom-nav-inner">
-        <?php foreach ($navItems as $item): ?>
+        <?php foreach ($bottomItems as $item): ?>
             <a class="bottom-nav-item <?= $activeHref === $item['href'] ? 'active' : '' ?>" href="<?= e(app_url($item['href'])) ?>">
                 <?= render_svg_icon($item['icon']) ?>
                 <span class="bn-label"><?= e($item['short'] ?? $item['label']) ?></span>
@@ -195,25 +234,46 @@ function render_footer(): void
         <?php endforeach; ?>
         <a class="bottom-nav-item <?= $activeHref === 'profile.php' ? 'active' : '' ?>" href="<?= e(app_url('profile.php')) ?>">
             <?= render_svg_icon('github') ?>
-            <span class="bn-label">Profil</span>
+            <span class="bn-label"><?= e(t('profile')) ?></span>
         </a>
     </div>
 </nav>
 <?php endif; ?>
 
-<!-- Modal Preview Foto Wajah / Tanda Tangan Digital -->
-<div class="modal-backdrop" id="sigModal" onclick="if(event.target===this) closeSigModal()">
+<!-- Modal Preview Foto / Tanda Tangan / Bukti -->
+<div class="modal-backdrop no-print" id="sigModal" onclick="if(event.target===this) closeSigModal()">
     <div class="modal-panel">
         <div class="modal-header">
-            <strong id="sigModalTitle" style="font-size:14px;">Pratinjau Bukti Kehadiran</strong>
-            <button type="button" class="btn btn-outline btn-sm" onclick="closeSigModal()">Tutup</button>
+            <strong id="sigModalTitle" style="font-size:14px;"><?= e(t('preview')) ?></strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="closeSigModal()"><?= e(t('close')) ?></button>
         </div>
         <div class="modal-body">
-            <img id="sigModalImg" src="" alt="Pratinjau gambar">
+            <img id="sigModalImg" src="" alt="<?= e(t('preview')) ?>">
         </div>
     </div>
 </div>
 
+<script>
+window.SIMLAB_I18N = <?= json_encode([
+    'ready_all' => t('js_ready_all'),
+    'ready_partial' => t('js_ready_partial'),
+    'excuse_submit' => t('js_excuse_submit'),
+    'cam_opening' => t('js_cam_opening'),
+    'cam_ready' => t('js_cam_ready'),
+    'cam_captured' => t('js_cam_captured'),
+    'cam_file_ready' => t('js_cam_file_ready'),
+    'cam_error' => t('js_cam_error'),
+    'geo_detecting' => t('js_geo_detecting'),
+    'geo_detected' => t('js_geo_detected'),
+    'geo_denied' => t('js_geo_denied'),
+    'geo_fallback' => t('js_geo_fallback'),
+    'alert_selfie' => t('js_alert_selfie'),
+    'alert_sig' => t('js_alert_sig'),
+    'att_izin' => t('att_izin'),
+    'att_sakit' => t('att_sakit'),
+    'copied' => t('copied'),
+], JSON_UNESCAPED_UNICODE) ?>;
+</script>
 <script src="<?= e(app_url('assets/js/app.js')) ?>"></script>
 </body>
 </html>

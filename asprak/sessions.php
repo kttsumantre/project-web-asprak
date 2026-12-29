@@ -7,14 +7,20 @@ $user = require_role('asprak');
 $pdo = get_db();
 $asprakId = (int)$user['id'];
 
-$stmtClasses = $pdo->prepare(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name
-     FROM classes cl
-     INNER JOIN courses co ON co.id = cl.course_id
-     WHERE cl.asprak_id = ?
-     ORDER BY cl.id ASC'
-);
-$stmtClasses->execute([$asprakId]);
+$selectedSem = get_selected_semester_id($pdo);
+$clsSql = 'SELECT cl.*, co.code AS course_code, co.name AS course_name, s.name AS semester_name
+           FROM classes cl
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters s ON s.id = co.semester_id
+           WHERE (cl.asprak_id = ? OR EXISTS (SELECT 1 FROM class_asprak ca WHERE ca.class_id = cl.id AND ca.asprak_id = ?))';
+$clsParams = [$asprakId, $asprakId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY cl.id ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $classes = $stmtClasses->fetchAll();
 
 $selectedClassId = (int)($_GET['class_id'] ?? ($classes[0]['id'] ?? 0));
@@ -98,16 +104,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $note = trim((string)($_POST['validation_note'] ?? ''));
 
         if ($attId > 0 && in_array($decision, ['approved', 'rejected'], true)) {
-            $newStatus = $decision === 'approved' ? 'hadir' : 'alpha';
-            $stmt = $pdo->prepare(
-                'UPDATE attendances
-                 SET validation_status = ?, status = ?, validation_note = ?, validated_by = ?, validated_at = datetime("now", "localtime")
-                 WHERE id = ? AND session_id = ?'
-            );
-            $stmt->execute([$decision, $newStatus, $note, $asprakId, $attId, $sessionId]);
-            set_flash('success', $decision === 'approved'
-                ? 'Presensi praktikan berhasil divalidasi sebagai Hadir (Sah).'
-                : 'Presensi praktikan ditolak. Praktikan dapat melakukan absen ulang jika sesi masih dibuka.');
+            $oldStmt = $pdo->prepare('SELECT praktikan_id, status, validation_status FROM attendances WHERE id = ? AND session_id = ?');
+            $oldStmt->execute([$attId, $sessionId]);
+            $oldRow = $oldStmt->fetch();
+            if ($oldRow) {
+                $origStatus = (string)$oldRow['status'];
+                $newStatus = $decision === 'approved'
+                    ? (in_array($origStatus, ['hadir', 'izin', 'sakit'], true) ? $origStatus : 'hadir')
+                    : 'alpha';
+                $stmt = $pdo->prepare(
+                    'UPDATE attendances
+                     SET validation_status = ?, status = ?, validation_note = ?, validated_by = ?, validated_at = datetime("now", "localtime")
+                     WHERE id = ? AND session_id = ?'
+                );
+                $stmt->execute([$decision, $newStatus, $note, $asprakId, $attId, $sessionId]);
+                log_attendance_change(
+                    $pdo,
+                    $attId,
+                    $sessionId,
+                    (int)$oldRow['praktikan_id'],
+                    $origStatus,
+                    $newStatus,
+                    (string)$oldRow['validation_status'],
+                    $decision,
+                    $note !== '' ? $note : ('Validasi Asprak: ' . $decision),
+                    $asprakId
+                );
+                set_flash('success', $decision === 'approved'
+                    ? 'Presensi praktikan berhasil divalidasi (' . attendance_status_label($newStatus) . ').'
+                    : 'Presensi praktikan ditolak. Praktikan dapat melakukan absen ulang jika sesi masih dibuka.');
+            }
         }
         redirect('asprak/sessions.php?class_id=' . $selectedClassId . '&session_id=' . $sessionId);
     }
@@ -116,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $sessionId = (int)($_POST['session_id'] ?? 0);
         $stmt = $pdo->prepare(
             'UPDATE attendances
-             SET validation_status = "approved", status = "hadir", validated_by = ?, validated_at = datetime("now", "localtime")
+             SET validation_status = "approved", validated_by = ?, validated_at = datetime("now", "localtime")
              WHERE session_id = ? AND validation_status = "pending"'
         );
         $stmt->execute([$asprakId, $sessionId]);
@@ -181,7 +207,8 @@ if ($selectedClass) {
     if ($selectedSession) {
         $stmtAtt = $pdo->prepare(
             'SELECT u.id AS praktikan_id, u.nim_nip, u.name, u.github_username, u.github_avatar_url,
-                    a.id AS att_id, a.status, a.signature_path, a.selfie_path, a.latitude, a.longitude, a.location_label,
+                    a.id AS att_id, a.status, a.signature_path, a.selfie_path, a.proof_path, a.proof_original_name,
+                    a.latitude, a.longitude, a.location_label,
                     a.validation_status, a.validation_note, a.checked_at
              FROM enrollments e
              INNER JOIN users u ON u.id = e.praktikan_id
@@ -195,17 +222,17 @@ if ($selectedClass) {
 }
 
 render_header(
-    'Presensi TTD, Lokasi & Validasi Kehadiran',
+    t('a_ses_title'),
     $user,
     'asprak/sessions.php',
-    'Buka sesi dengan TTD & lokasi Anda sebagai Asprak, lalu periksa dan validasi TTD & lokasi absen setiap praktikan.'
+    t('a_ses_sub')
 );
 ?>
 
 <div class="card">
     <div class="card-body flex items-center justify-between flex-wrap gap-3">
         <form method="GET" class="flex items-center gap-3 flex-wrap">
-            <label style="margin:0;">Pilih Kelas Praktikum:</label>
+            <label style="margin:0;"><?= e(t('select_class')) ?>:</label>
             <select name="class_id" onchange="this.form.submit()" style="max-width:420px;">
                 <?php foreach ($classes as $cl): ?>
                     <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $selectedClassId ? 'selected' : '' ?>>
@@ -215,19 +242,18 @@ render_header(
             </select>
         </form>
         <?php if ($selectedClass): ?>
-            <span class="text-sm text-muted">Ruang terjadwal: <strong><?= e($selectedClass['room']) ?></strong></span>
+            <span class="text-sm text-muted"><?= e(l('Ruang terjadwal', 'Scheduled room')) ?>: <strong><?= e($selectedClass['room']) ?></strong></span>
         <?php endif; ?>
     </div>
 </div>
 
 <?php if ($selectedClass): ?>
 <div class="grid-2">
-    <!-- Form Buka Sesi + Absen Asprak (TTD & Lokasi) -->
     <div class="card">
         <div class="card-header">
             <div>
-                <h3>Buka Sesi &amp; Absen Jaga Asprak</h3>
-                <p>Bukti lokasi &amp; tanda tangan Anda akan dilampirkan pada Berita Acara Praktikum (BAP) untuk Dosen.</p>
+                <h3><?= e(t('a_ses_new_title')) ?></h3>
+                <p><?= e(t('a_ses_new_sub')) ?></p>
             </div>
         </div>
         <div class="card-body">
@@ -236,13 +262,13 @@ render_header(
                 <input type="hidden" name="action" value="create_session">
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Tanggal Pertemuan</label>
+                        <label><?= e(t('a_ses_date')) ?></label>
                         <input type="date" name="session_date" value="<?= date('Y-m-d') ?>" required>
                     </div>
                     <div class="form-group">
-                        <label>Modul Terkait</label>
+                        <label><?= e(t('a_ses_module')) ?></label>
                         <select name="module_id">
-                            <option value="">-- Sesi Umum / Responsi --</option>
+                            <option value=""><?= e(t('a_ses_general')) ?></option>
                             <?php foreach ($modules as $m): ?>
                                 <option value="<?= (int)$m['id'] ?>">P<?= (int)$m['meeting_no'] ?>: <?= e($m['title']) ?></option>
                             <?php endforeach; ?>
@@ -251,7 +277,7 @@ render_header(
                 </div>
 
                 <div class="form-group">
-                    <label>Lokasi Asprak Saat Membuka Sesi (GPS)</label>
+                    <label><?= e(t('a_ses_loc_label')) ?></label>
                     <div class="geo-card" data-geo-widget data-geo-auto="1">
                         <input type="hidden" name="latitude" data-geo-lat>
                         <input type="hidden" name="longitude" data-geo-lng>
@@ -259,62 +285,61 @@ render_header(
                         <div class="geo-status-row">
                             <span class="geo-pill">
                                 <span class="geo-dot"></span>
-                                <span data-geo-status>Mendeteksi lokasi ruang lab...</span>
+                                <span data-geo-status><?= e(t('att_geo_requesting')) ?></span>
                             </span>
                             <div class="flex items-center gap-2">
                                 <a href="#" target="_blank" rel="noopener" class="map-link" data-geo-map style="display:none;">
-                                    <?= render_svg_icon('pin') ?> Peta
+                                    <?= render_svg_icon('pin') ?> <?= e(t('view_map')) ?>
                                 </a>
-                                <button type="button" class="btn btn-outline btn-sm" data-geo-btn>Deteksi Ulang</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-geo-btn><?= e(t('att_geo_retry')) ?></button>
                             </div>
                         </div>
                         <div class="mt-2">
-                            <input type="text" name="location_label" data-geo-label value="<?= e($selectedClass['room']) ?>" placeholder="Nama ruang lab / lokasi mengajar">
+                            <input type="text" name="location_label" data-geo-label value="<?= e($selectedClass['room']) ?>" placeholder="<?= e(t('att_geo_ph')) ?>">
                         </div>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label>Tanda Tangan Digital Asprak (Wajib)</label>
+                    <label><?= e(t('a_ses_sig_label')) ?></label>
                     <div class="signature-box" data-signature-pad data-sig-required="1">
                         <input type="hidden" name="asprak_signature_data">
                         <div class="signature-toolbar">
-                            <span><?= render_svg_icon('pen') ?> TTD kehadiran Asprak / penanggung jawab sesi</span>
-                            <button type="button" class="btn btn-outline btn-sm" data-sig-clear>Ulangi TTD</button>
+                            <span><?= render_svg_icon('pen') ?> <?= e(t('att_sig_box')) ?></span>
+                            <button type="button" class="btn btn-outline btn-sm" data-sig-clear><?= e(t('att_sig_clear')) ?></button>
                         </div>
                         <div class="signature-canvas-wrap">
                             <canvas class="signature-canvas"></canvas>
                             <div class="signature-baseline"></div>
-                            <span class="signature-placeholder">Tanda tangan Asprak di sini</span>
+                            <span class="signature-placeholder"><?= e(t('att_sig_ph')) ?></span>
                         </div>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label>Ringkasan Berita Acara Praktikum (BAP)</label>
-                    <textarea name="bap_summary" placeholder="Catat agenda pertemuan, kendala perangkat, atau catatan penting..."></textarea>
+                    <label><?= e(t('a_ses_bap_label')) ?></label>
+                    <textarea name="bap_summary" placeholder="<?= e(l('Catat agenda pertemuan, kendala perangkat, atau catatan penting...', 'Record meeting agenda, lab device issues, or important notes...')) ?>"></textarea>
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">+ Buka Sesi, Simpan TTD &amp; Generate Token</button>
+                <button type="submit" class="btn btn-primary btn-block"><?= e(t('a_ses_open_btn')) ?></button>
             </form>
         </div>
     </div>
 
-    <!-- Riwayat Sesi -->
     <div class="card">
         <div class="card-header">
             <div>
-                <h3>Daftar Sesi Pertemuan</h3>
-                <p>Klik <strong>Validasi Absen</strong> untuk memeriksa TTD &amp; lokasi setiap praktikan.</p>
+                <h3><?= e(t('a_ses_list_title')) ?></h3>
+                <p><?= e(t('a_ses_list_sub')) ?></p>
             </div>
         </div>
         <div class="table-responsive">
             <table>
                 <thead>
                     <tr>
-                        <th>Tanggal &amp; Bukti Asprak</th>
+                        <th><?= e(t('col_date_module')) ?></th>
                         <th>Token</th>
-                        <th>Validasi</th>
-                        <th>Aksi</th>
+                        <th><?= e(t('status')) ?></th>
+                        <th><?= e(t('actions')) ?></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -343,24 +368,24 @@ render_header(
                             <td>
                                 <span class="token-box"><?= e($s['token']) ?></span>
                                 <div class="mt-1">
-                                    <?= (int)$s['is_open'] === 1 ? '<span class="badge badge-success">Dibuka</span>' : '<span class="badge badge-neutral">Ditutup</span>' ?>
+                                    <?= (int)$s['is_open'] === 1 ? '<span class="badge badge-success">' . e(t('session_open')) . '</span>' : '<span class="badge badge-neutral">' . e(t('session_closed')) . '</span>' ?>
                                 </div>
                             </td>
                             <td>
-                                <div class="text-xs"><strong><?= (int)$s['valid_hadir_count'] ?></strong> sah</div>
+                                <div class="text-xs"><strong><?= (int)$s['valid_hadir_count'] ?></strong> <?= e(l('sah', 'valid')) ?></div>
                                 <?php if ((int)$s['pending_val_count'] > 0): ?>
                                     <span class="badge badge-warning mt-1"><?= (int)$s['pending_val_count'] ?> Pending</span>
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <div class="flex gap-2 flex-wrap">
-                                    <a href="?class_id=<?= $selectedClassId ?>&session_id=<?= (int)$s['id'] ?>" class="btn btn-primary btn-sm">Validasi Absen</a>
+                                    <a href="?class_id=<?= $selectedClassId ?>&session_id=<?= (int)$s['id'] ?>" class="btn btn-primary btn-sm"><?= e(t('a_dash_btn_validate')) ?></a>
                                     <form method="POST">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="action" value="toggle_session">
                                         <input type="hidden" name="session_id" value="<?= (int)$s['id'] ?>">
                                         <button type="submit" class="btn btn-outline btn-sm">
-                                            <?= (int)$s['is_open'] === 1 ? 'Tutup' : 'Buka' ?>
+                                            <?= (int)$s['is_open'] === 1 ? e(t('a_ses_close')) : e(t('a_ses_reopen')) ?>
                                         </button>
                                     </form>
                                 </div>
@@ -368,7 +393,7 @@ render_header(
                         </tr>
                     <?php endforeach; ?>
                     <?php if (!$sessions): ?>
-                        <tr><td colspan="4" class="empty-state">Belum ada sesi pertemuan. Buat sesi baru di panel sebelah kiri.</td></tr>
+                        <tr><td colspan="4" class="empty-state"><?= e(t('no_data')) ?></td></tr>
                     <?php endif; ?>
                 </tbody>
             </table>
@@ -380,14 +405,14 @@ render_header(
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Validasi Presensi Praktikan — <?= e($selectedSession['session_date']) ?> (Token: <span class="mono"><?= e($selectedSession['token']) ?></span>)</h3>
-            <p>Periksa <strong>Foto Wajah (Selfie)</strong>, <strong>Tanda Tangan Digital</strong>, dan <strong>Lokasi GPS</strong> praktikan sebelum menyetujui kehadiran.</p>
+            <h3><?= e(t('a_ses_val_title')) ?> — <?= e($selectedSession['session_date']) ?> (Token: <span class="mono"><?= e($selectedSession['token']) ?></span>)</h3>
+            <p><?= e(t('a_ses_val_sub')) ?></p>
         </div>
         <form method="POST">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="approve_all_pending">
             <input type="hidden" name="session_id" value="<?= (int)$selectedSession['id'] ?>">
-            <button type="submit" class="btn btn-success btn-sm">&#10003; Setujui Semua Pending</button>
+            <button type="submit" class="btn btn-success btn-sm">&#10003; <?= e(t('a_ses_approve_all')) ?></button>
         </form>
     </div>
 
@@ -395,11 +420,11 @@ render_header(
         <table>
             <thead>
                 <tr>
-                    <th>Praktikan</th>
-                    <th>Foto Wajah &amp; TTD</th>
-                    <th>Lokasi &amp; Peta</th>
-                    <th>Status Validasi</th>
-                    <th>Aksi Validasi Asprak</th>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th><?= e(t('col_evidence')) ?></th>
+                    <th><?= e(t('col_location')) ?></th>
+                    <th><?= e(t('status')) ?></th>
+                    <th><?= e(t('actions')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -425,7 +450,7 @@ render_header(
                             </div>
                         </td>
                         <td>
-                            <div class="evidence-pair">
+                            <div class="evidence-pair flex-wrap">
                                 <?php if (!empty($row['selfie_path']) && !empty($row['att_id'])): ?>
                                     <?php $pSelfie = app_url('download.php?type=att_selfie&id=' . (int)$row['att_id']); ?>
                                     <img src="<?= e($pSelfie) ?>" alt="Foto Wajah" class="selfie-thumb" onclick="openSigModal('<?= e($pSelfie) ?>', 'Foto Wajah <?= e($row['name']) ?> (<?= e($row['nim_nip']) ?>)')">
@@ -434,7 +459,18 @@ render_header(
                                     <?php $pSig = app_url('download.php?type=att_signature&id=' . (int)$row['att_id']); ?>
                                     <img src="<?= e($pSig) ?>" alt="TTD Praktikan" class="sig-thumb" onclick="openSigModal('<?= e($pSig) ?>', 'TTD <?= e($row['name']) ?> (<?= e($row['nim_nip']) ?>)')">
                                 <?php endif; ?>
-                                <?php if (empty($row['selfie_path']) && empty($row['signature_path'])): ?>
+                                <?php if (!empty($row['proof_path']) && !empty($row['att_id'])): ?>
+                                    <?php
+                                        $pProof = app_url('download.php?type=att_proof&id=' . (int)$row['att_id']);
+                                        $isPdfProof = str_ends_with(strtolower((string)$row['proof_path']), '.pdf');
+                                    ?>
+                                    <?php if ($isPdfProof): ?>
+                                        <a href="<?= e($pProof) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm">📎 PDF Bukti</a>
+                                    <?php else: ?>
+                                        <button type="button" class="btn btn-outline btn-sm" onclick="openSigModal('<?= e($pProof) ?>', 'Bukti Izin/Sakit <?= e($row['name']) ?>')">📎 Bukti Izin</button>
+                                    <?php endif; ?>
+                                <?php endif; ?>
+                                <?php if (empty($row['selfie_path']) && empty($row['signature_path']) && empty($row['proof_path'])): ?>
                                     <span class="text-xs text-muted">Belum ada bukti</span>
                                 <?php endif; ?>
                             </div>
@@ -474,8 +510,8 @@ render_header(
                                     <input type="hidden" name="attendance_id" value="<?= (int)$row['att_id'] ?>">
                                     <input type="text" name="validation_note" value="<?= e($row['validation_note'] ?? '') ?>" placeholder="Catatan validasi / alasan tolak..." style="margin-bottom:6px;padding:6px 8px;font-size:12px;">
                                     <div class="flex gap-2">
-                                        <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm">Setujui</button>
-                                        <button type="submit" name="decision" value="rejected" class="btn btn-danger btn-sm">Tolak</button>
+                                        <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm"><?= e(t('a_ses_approve')) ?></button>
+                                        <button type="submit" name="decision" value="rejected" class="btn btn-danger btn-sm"><?= e(t('a_ses_reject')) ?></button>
                                     </div>
                                 </form>
                             <?php else: ?>
@@ -485,12 +521,12 @@ render_header(
                                     <input type="hidden" name="session_id" value="<?= (int)$selectedSession['id'] ?>">
                                     <input type="hidden" name="praktikan_id" value="<?= (int)$row['praktikan_id'] ?>">
                                     <select name="manual_status" style="width:105px;padding:5px 8px;font-size:12px;">
-                                        <option value="izin">Izin</option>
-                                        <option value="sakit">Sakit</option>
-                                        <option value="alpha">Alpha</option>
-                                        <option value="hadir">Hadir</option>
+                                        <option value="izin"><?= e(t('att_izin')) ?></option>
+                                        <option value="sakit"><?= e(t('att_sakit')) ?></option>
+                                        <option value="alpha"><?= e(t('att_alpha')) ?></option>
+                                        <option value="hadir"><?= e(t('att_hadir')) ?></option>
                                     </select>
-                                    <button type="submit" class="btn btn-outline btn-sm">Catat</button>
+                                    <button type="submit" class="btn btn-outline btn-sm"><?= e(t('a_ses_record')) ?></button>
                                 </form>
                             <?php endif; ?>
                         </td>

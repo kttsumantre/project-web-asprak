@@ -7,6 +7,17 @@
 (function () {
   'use strict';
 
+  var I18N = window.SIMLAB_I18N || {};
+  function msg(key, fallback, vars) {
+    var s = I18N[key] || fallback;
+    if (vars) {
+      Object.keys(vars).forEach(function (k) {
+        s = s.replace('{' + k + '}', vars[k]);
+      });
+    }
+    return s;
+  }
+
   function notifyReadiness() {
     document.dispatchEvent(new CustomEvent('simlab:readiness-check'));
   }
@@ -56,11 +67,11 @@
 
       async function startCamera() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          setStatus('Kamera live tidak didukung di koneksi ini. Gunakan tombol "Ambil via Kamera HP" di samping.');
+          setStatus(msg('cam_error', 'Kamera tidak dapat diakses langsung.'));
           if (fileInput) fileInput.click();
           return;
         }
-        setStatus('Membuka kamera depan...');
+        setStatus(msg('cam_opening', 'Membuka kamera depan...'));
         try {
           stopStream();
           stream = await navigator.mediaDevices.getUserMedia({
@@ -76,9 +87,9 @@
           if (startBtn) startBtn.style.display = 'none';
           if (captureBtn) captureBtn.style.display = 'inline-flex';
           if (retakeBtn) retakeBtn.style.display = 'none';
-          setStatus('Posisikan wajah di dalam bingkai oval, lalu tekan "Ambil Foto".');
+          setStatus(msg('cam_ready', 'Posisikan wajah di dalam bingkai oval, lalu tekan "Ambil Foto".'));
         } catch (err) {
-          setStatus('Kamera tidak dapat diakses langsung. Gunakan tombol "Upload / Kamera HP" di samping.');
+          setStatus(msg('cam_error', 'Kamera tidak dapat diakses langsung.'));
         }
       }
 
@@ -99,7 +110,7 @@
         var dataUrl = c.toDataURL('image/jpeg', 0.85);
         if (hiddenInput) hiddenInput.value = dataUrl;
         if (fileInput) fileInput.value = '';
-        showCaptured(dataUrl, 'Foto wajah siap dikirim untuk validasi Asprak.');
+        showCaptured(dataUrl, msg('cam_captured', 'Foto wajah siap dikirim untuk validasi Asprak.'));
       }
 
       if (startBtn) startBtn.addEventListener('click', startCamera);
@@ -120,7 +131,7 @@
           var reader = new FileReader();
           reader.onload = function (ev) {
             if (hiddenInput) hiddenInput.value = '';
-            showCaptured(ev.target.result, 'Foto wajah dari kamera/galeri siap dikirim.');
+            showCaptured(ev.target.result, msg('cam_file_ready', 'Foto wajah dari kamera/galeri siap dikirim.'));
           };
           reader.readAsDataURL(file);
         });
@@ -133,7 +144,7 @@
           var hasData = (hiddenInput && hiddenInput.value.length > 50) || (fileInput && fileInput.files && fileInput.files.length > 0);
           if (required && !hasData) {
             e.preventDefault();
-            alert('Mohon ambil foto wajah (selfie) terlebih dahulu sebelum mengirim absensi.');
+            alert(msg('alert_selfie', 'Mohon ambil foto wajah (selfie) terlebih dahulu sebelum mengirim absensi.'));
             widget.scrollIntoView({ behavior: 'smooth', block: 'center' });
           } else {
             stopStream();
@@ -237,7 +248,7 @@
           }
           if (isRequired && !hiddenInput.value) {
             e.preventDefault();
-            alert('Mohon bubuhkan tanda tangan digital Anda terlebih dahulu pada kotak tanda tangan.');
+            alert(msg('alert_sig', 'Mohon bubuhkan tanda tangan digital Anda terlebih dahulu pada kotak tanda tangan.'));
             canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         });
@@ -267,10 +278,10 @@
 
       function detectLocation() {
         if (!navigator.geolocation) {
-          setStatus('Browser tidak mendukung GPS. Isi nama ruang lab secara manual.', 'warn');
+          setStatus(msg('geo_fallback', 'Browser tidak mendukung GPS.'), 'warn');
           return;
         }
-        setStatus('Mendeteksi koordinat lokasi GPS Anda...', '');
+        setStatus(msg('geo_detecting', 'Mendeteksi koordinat lokasi GPS Anda...'), '');
         navigator.geolocation.getCurrentPosition(
           function (pos) {
             var lat = pos.coords.latitude.toFixed(6);
@@ -280,9 +291,9 @@
             if (lngInput) lngInput.value = lng;
             if (accInput) accInput.value = acc;
             if (labelInput && !labelInput.value.trim()) {
-              labelInput.value = 'GPS Terverifikasi (' + lat + ', ' + lng + ' ±' + acc + 'm)';
+              labelInput.value = 'GPS (' + lat + ', ' + lng + ' ±' + acc + 'm)';
             }
-            setStatus('Lokasi terdeteksi: ' + lat + ', ' + lng + ' (±' + acc + ' m)', 'ok');
+            setStatus(msg('geo_detected', 'Lokasi terdeteksi: {lat}, {lng} (±{acc} m)', { lat: lat, lng: lng, acc: acc }), 'ok');
             if (mapLinkEl) {
               mapLinkEl.href = 'https://www.google.com/maps?q=' + lat + ',' + lng;
               mapLinkEl.style.display = 'inline-flex';
@@ -290,11 +301,11 @@
             notifyReadiness();
           },
           function (err) {
-            var msg = 'Izin GPS belum aktif. Tekan "Deteksi Ulang" atau isi nama ruang lab secara manual.';
+            var m = msg('geo_fallback', 'Izin GPS belum aktif.');
             if (err && err.code === 1) {
-              msg = 'Akses lokasi ditolak browser. Izinkan lokasi di pengaturan browser, atau isi nama ruang lab manual.';
+              m = msg('geo_denied', 'Akses lokasi ditolak browser.');
             }
-            setStatus(msg, 'warn');
+            setStatus(m, 'warn');
           },
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
         );
@@ -341,8 +352,8 @@
       var count = (okToken ? 1 : 0) + (okSelfie ? 1 : 0) + (okGeo ? 1 : 0) + (okSig ? 1 : 0);
       if (submitText) {
         submitText.textContent = count === 4
-          ? '4/4 Syarat Lengkap — Kirim Absensi Sekarang'
-          : 'Lengkapi Syarat Absensi (' + count + '/4) lalu Kirim';
+          ? msg('ready_all', '4/4 Syarat Lengkap — Kirim Absensi Sekarang')
+          : msg('ready_partial', 'Lengkapi Syarat Absensi ({count}/4) lalu Kirim', { count: count });
       }
     }
 
@@ -399,11 +410,52 @@
     });
   }
 
+  function initCopyButtons() {
+    document.querySelectorAll('[data-copy-text]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var text = btn.getAttribute('data-copy-text') || '';
+        var copiedLabel = btn.getAttribute('data-copied-label') || 'Tersalin!';
+        if (!text) return;
+
+        function showCopied() {
+          var originalHtml = btn.innerHTML;
+          btn.textContent = '✓ ' + copiedLabel;
+          btn.disabled = true;
+          setTimeout(function () {
+            btn.innerHTML = originalHtml;
+            btn.disabled = false;
+          }, 1800);
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(showCopied).catch(function () {
+            fallbackCopy(text, showCopied);
+          });
+        } else {
+          fallbackCopy(text, showCopied);
+        }
+      });
+    });
+  }
+
+  function fallbackCopy(text, cb) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    if (cb) cb();
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     initSelfieWidgets();
     initSignaturePads();
     initGeolocationWidgets();
     initAttendanceReadiness();
+    initCopyButtons();
     restoreGuideState();
   });
 })();

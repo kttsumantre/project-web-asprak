@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Konfigurasi Database SIM-LAB
+ * Konfigurasi Database SIMLAB
  * Default menggunakan SQLite agar langsung berjalan tanpa setup server database.
  * Untuk berpindah ke MySQL (mis. XAMPP), ubah DB_DRIVER menjadi 'mysql'
  * dan import file database/schema_mysql.sql ke phpMyAdmin.
@@ -67,22 +67,43 @@ function sqlite_has_column(PDO $pdo, string $table, string $column): bool
 }
 
 /**
- * Migrasi otomatis yang aman bagi database SQLite yang sudah ada sebelumnya.
+ * Migrasi otomatis yang aman bagi database SQLite yang sudah ada sebelumnya (tanpa menghapus data lama).
  */
 function ensure_sqlite_migrations(PDO $pdo): void
 {
     $userColumns = [
-        'github_username'    => 'TEXT DEFAULT NULL',
-        'github_avatar_url'  => 'TEXT DEFAULT NULL',
-        'github_name'        => 'TEXT DEFAULT NULL',
-        'github_bio'         => 'TEXT DEFAULT NULL',
-        'github_profile_url' => 'TEXT DEFAULT NULL',
-        'github_repos_count' => 'INTEGER DEFAULT NULL',
-        'github_synced_at'   => 'TEXT DEFAULT NULL',
+        'github_id'            => 'TEXT DEFAULT NULL',
+        'github_username'      => 'TEXT DEFAULT NULL',
+        'github_avatar_url'    => 'TEXT DEFAULT NULL',
+        'github_name'          => 'TEXT DEFAULT NULL',
+        'github_bio'           => 'TEXT DEFAULT NULL',
+        'github_profile_url'   => 'TEXT DEFAULT NULL',
+        'github_repos_count'   => 'INTEGER DEFAULT NULL',
+        'github_top_languages' => 'TEXT DEFAULT NULL',
+        'github_synced_at'     => 'TEXT DEFAULT NULL',
     ];
     foreach ($userColumns as $col => $def) {
         if (!sqlite_has_column($pdo, 'users', $col)) {
             $pdo->exec("ALTER TABLE users ADD COLUMN {$col} {$def}");
+        }
+    }
+
+    $semesterColumns = [
+        'academic_year' => "TEXT DEFAULT ''",
+        'term'          => "TEXT DEFAULT 'Ganjil'",
+    ];
+    foreach ($semesterColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'semesters', $col)) {
+            $pdo->exec("ALTER TABLE semesters ADD COLUMN {$col} {$def}");
+        }
+    }
+
+    $moduleColumns = [
+        'starter_repo_url' => 'TEXT DEFAULT NULL',
+    ];
+    foreach ($moduleColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'modules', $col)) {
+            $pdo->exec("ALTER TABLE modules ADD COLUMN {$col} {$def}");
         }
     }
 
@@ -100,21 +121,82 @@ function ensure_sqlite_migrations(PDO $pdo): void
     }
 
     $attendanceColumns = [
-        'signature_path'    => 'TEXT DEFAULT NULL',
-        'selfie_path'       => 'TEXT DEFAULT NULL',
-        'latitude'          => 'REAL DEFAULT NULL',
-        'longitude'         => 'REAL DEFAULT NULL',
-        'location_label'    => 'TEXT DEFAULT NULL',
-        'location_accuracy' => 'REAL DEFAULT NULL',
-        'validation_status' => "TEXT NOT NULL DEFAULT 'approved'",
-        'validated_by'      => 'INTEGER DEFAULT NULL',
-        'validated_at'      => 'TEXT DEFAULT NULL',
-        'validation_note'   => 'TEXT DEFAULT NULL',
+        'signature_path'      => 'TEXT DEFAULT NULL',
+        'selfie_path'         => 'TEXT DEFAULT NULL',
+        'proof_path'          => 'TEXT DEFAULT NULL',
+        'proof_original_name' => 'TEXT DEFAULT NULL',
+        'latitude'            => 'REAL DEFAULT NULL',
+        'longitude'           => 'REAL DEFAULT NULL',
+        'location_label'      => 'TEXT DEFAULT NULL',
+        'location_accuracy'   => 'REAL DEFAULT NULL',
+        'validation_status'   => "TEXT NOT NULL DEFAULT 'approved'",
+        'validated_by'        => 'INTEGER DEFAULT NULL',
+        'validated_at'        => 'TEXT DEFAULT NULL',
+        'validation_note'     => 'TEXT DEFAULT NULL',
+        'edited_by'           => 'INTEGER DEFAULT NULL',
+        'edited_at'           => 'TEXT DEFAULT NULL',
     ];
     foreach ($attendanceColumns as $col => $def) {
         if (!sqlite_has_column($pdo, 'attendances', $col)) {
             $pdo->exec("ALTER TABLE attendances ADD COLUMN {$col} {$def}");
         }
+    }
+
+    $submissionColumns = [
+        'repo_url'               => 'TEXT DEFAULT NULL',
+        'repo_full_name'         => 'TEXT DEFAULT NULL',
+        'repo_last_commit_at'    => 'TEXT DEFAULT NULL',
+        'repo_commit_count'      => 'INTEGER DEFAULT NULL',
+        'repo_submission_status' => 'TEXT DEFAULT NULL',
+        'repo_checked_at'        => 'TEXT DEFAULT NULL',
+    ];
+    foreach ($submissionColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'submissions', $col)) {
+            $pdo->exec("ALTER TABLE submissions ADD COLUMN {$col} {$def}");
+        }
+    }
+
+    // Pivot table Multi-Asprak per kelas
+    $pdo->exec(<<<'SQL'
+    CREATE TABLE IF NOT EXISTS class_asprak (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_id INTEGER NOT NULL,
+        asprak_id INTEGER NOT NULL,
+        is_lead INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE(class_id, asprak_id),
+        FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+        FOREIGN KEY (asprak_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        attendance_id INTEGER DEFAULT NULL,
+        session_id INTEGER NOT NULL,
+        praktikan_id INTEGER NOT NULL,
+        old_status TEXT DEFAULT NULL,
+        new_status TEXT NOT NULL,
+        old_validation_status TEXT DEFAULT NULL,
+        new_validation_status TEXT NOT NULL,
+        note TEXT DEFAULT '',
+        changed_by INTEGER NOT NULL,
+        changed_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (changed_by) REFERENCES users(id)
+    );
+SQL);
+
+    // Sinkronkan data lama classes.asprak_id -> class_asprak jika belum ada
+    $pdo->exec(
+        'INSERT OR IGNORE INTO class_asprak (class_id, asprak_id, is_lead)
+         SELECT id, asprak_id, 1 FROM classes WHERE asprak_id IS NOT NULL'
+    );
+
+    // Pastikan direktori bukti izin/sakit ada
+    $proofDir = __DIR__ . '/../uploads/proofs';
+    if (!is_dir($proofDir)) {
+        @mkdir($proofDir, 0775, true);
     }
 }
 
@@ -130,12 +212,14 @@ function initialize_sqlite_schema(PDO $pdo): void
         role TEXT NOT NULL CHECK(role IN ('admin', 'dosen', 'asprak', 'praktikan')),
         department TEXT DEFAULT 'Teknik Informatika',
         is_active INTEGER NOT NULL DEFAULT 1,
+        github_id TEXT DEFAULT NULL,
         github_username TEXT DEFAULT NULL,
         github_avatar_url TEXT DEFAULT NULL,
         github_name TEXT DEFAULT NULL,
         github_bio TEXT DEFAULT NULL,
         github_profile_url TEXT DEFAULT NULL,
         github_repos_count INTEGER DEFAULT NULL,
+        github_top_languages TEXT DEFAULT NULL,
         github_synced_at TEXT DEFAULT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
     );
@@ -143,6 +227,8 @@ function initialize_sqlite_schema(PDO $pdo): void
     CREATE TABLE IF NOT EXISTS semesters (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
+        academic_year TEXT DEFAULT '',
+        term TEXT DEFAULT 'Ganjil',
         is_active INTEGER NOT NULL DEFAULT 1
     );
 
@@ -173,6 +259,17 @@ function initialize_sqlite_schema(PDO $pdo): void
         FOREIGN KEY (asprak_id) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS class_asprak (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_id INTEGER NOT NULL,
+        asprak_id INTEGER NOT NULL,
+        is_lead INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        UNIQUE(class_id, asprak_id),
+        FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+        FOREIGN KEY (asprak_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS enrollments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         class_id INTEGER NOT NULL,
@@ -198,6 +295,7 @@ function initialize_sqlite_schema(PDO $pdo): void
         description TEXT DEFAULT '',
         file_path TEXT DEFAULT NULL,
         original_filename TEXT DEFAULT NULL,
+        starter_repo_url TEXT DEFAULT NULL,
         deadline TEXT DEFAULT NULL,
         created_by INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -235,6 +333,8 @@ function initialize_sqlite_schema(PDO $pdo): void
         status TEXT NOT NULL DEFAULT 'hadir' CHECK(status IN ('hadir', 'izin', 'sakit', 'alpha')),
         signature_path TEXT DEFAULT NULL,
         selfie_path TEXT DEFAULT NULL,
+        proof_path TEXT DEFAULT NULL,
+        proof_original_name TEXT DEFAULT NULL,
         latitude REAL DEFAULT NULL,
         longitude REAL DEFAULT NULL,
         location_label TEXT DEFAULT NULL,
@@ -243,19 +343,45 @@ function initialize_sqlite_schema(PDO $pdo): void
         validated_by INTEGER DEFAULT NULL,
         validated_at TEXT DEFAULT NULL,
         validation_note TEXT DEFAULT NULL,
+        edited_by INTEGER DEFAULT NULL,
+        edited_at TEXT DEFAULT NULL,
         checked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         UNIQUE(session_id, praktikan_id),
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
         FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
-        FOREIGN KEY (validated_by) REFERENCES users(id)
+        FOREIGN KEY (validated_by) REFERENCES users(id),
+        FOREIGN KEY (edited_by) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        attendance_id INTEGER DEFAULT NULL,
+        session_id INTEGER NOT NULL,
+        praktikan_id INTEGER NOT NULL,
+        old_status TEXT DEFAULT NULL,
+        new_status TEXT NOT NULL,
+        old_validation_status TEXT DEFAULT NULL,
+        new_validation_status TEXT NOT NULL,
+        note TEXT DEFAULT '',
+        changed_by INTEGER NOT NULL,
+        changed_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (changed_by) REFERENCES users(id)
     );
 
     CREATE TABLE IF NOT EXISTS submissions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         module_id INTEGER NOT NULL,
         praktikan_id INTEGER NOT NULL,
-        file_path TEXT NOT NULL,
-        original_filename TEXT NOT NULL,
+        file_path TEXT NOT NULL DEFAULT '',
+        original_filename TEXT NOT NULL DEFAULT '',
+        repo_url TEXT DEFAULT NULL,
+        repo_full_name TEXT DEFAULT NULL,
+        repo_last_commit_at TEXT DEFAULT NULL,
+        repo_commit_count INTEGER DEFAULT NULL,
+        repo_submission_status TEXT DEFAULT NULL,
+        repo_checked_at TEXT DEFAULT NULL,
         student_note TEXT DEFAULT '',
         submitted_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         pretest_score REAL DEFAULT NULL,
@@ -278,63 +404,79 @@ function seed_initial_data(PDO $pdo): void
 {
     $defaultPassword = password_hash('123456', PASSWORD_DEFAULT);
 
-    // 1. Seed Users (4 Roles) + contoh koneksi GitHub untuk Asprak & Praktikan
+    // 1. Seed Users (4 Roles) + contoh koneksi GitHub & cached Top Languages
     $users = [
-        ['ADM001', 'Ketut Admin Lab', 'admin@lab.ac.id', $defaultPassword, 'admin', 'Laboratorium Komputer Terpadu', 'kttsumantre', 'https://github.com/kttsumantre.png?size=200', 'https://github.com/kttsumantre'],
-        ['DSN001', 'Dr. Budi Santoso, M.Kom.', 'dosen@lab.ac.id', $defaultPassword, 'dosen', 'Teknik Informatika', null, null, null],
-        ['DSN002', 'Rina Wijaya, M.T.', 'rina.dosen@lab.ac.id', $defaultPassword, 'dosen', 'Sistem Informasi', null, null, null],
-        ['ASP001', 'Dimas Pratama', 'asprak@lab.ac.id', $defaultPassword, 'asprak', 'Teknik Informatika', 'octocat', 'https://github.com/octocat.png?size=200', 'https://github.com/octocat'],
-        ['ASP002', 'Siti Rahmawati', 'siti.asprak@lab.ac.id', $defaultPassword, 'asprak', 'Sistem Informasi', null, null, null],
-        ['230101001', 'Andi Saputra', 'praktikan@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', 'kttsumantre', 'https://github.com/kttsumantre.png?size=200', 'https://github.com/kttsumantre'],
-        ['230101002', 'Nadia Putri Lestari', 'nadia@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', null, null, null],
-        ['230101003', 'Fajar Nugroho', 'fajar@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', null, null, null],
+        ['ADM001', 'Ketut Admin Lab', 'admin@lab.ac.id', $defaultPassword, 'admin', 'Laboratorium Komputer Terpadu', 'kttsumantre', 'https://github.com/kttsumantre.png?size=200', 'https://github.com/kttsumantre', 12, '["PHP","JavaScript","CSS"]'],
+        ['DSN001', 'Dr. Budi Santoso, M.Kom.', 'dosen@lab.ac.id', $defaultPassword, 'dosen', 'Teknik Informatika', null, null, null, null, null],
+        ['DSN002', 'Rina Wijaya, M.T.', 'rina.dosen@lab.ac.id', $defaultPassword, 'dosen', 'Sistem Informasi', null, null, null, null, null],
+        ['ASP001', 'Dimas Pratama', 'asprak@lab.ac.id', $defaultPassword, 'asprak', 'Teknik Informatika', 'octocat', 'https://github.com/octocat.png?size=200', 'https://github.com/octocat', 8, '["PHP","JavaScript","HTML"]'],
+        ['ASP002', 'Siti Rahmawati', 'siti.asprak@lab.ac.id', $defaultPassword, 'asprak', 'Sistem Informasi', 'kttsumantre', 'https://github.com/kttsumantre.png?size=200', 'https://github.com/kttsumantre', 14, '["Python","SQL","JavaScript"]'],
+        ['230101001', 'Andi Saputra', 'praktikan@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', 'kttsumantre', 'https://github.com/kttsumantre.png?size=200', 'https://github.com/kttsumantre', 10, '["PHP","HTML","CSS"]'],
+        ['230101002', 'Nadia Putri Lestari', 'nadia@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', null, null, null, null, null],
+        ['230101003', 'Fajar Nugroho', 'fajar@lab.ac.id', $defaultPassword, 'praktikan', 'Teknik Informatika', null, null, null, null, null],
     ];
 
     $stmtUser = $pdo->prepare(
-        'INSERT INTO users (nim_nip, name, email, password_hash, role, department, github_username, github_avatar_url, github_profile_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO users (nim_nip, name, email, password_hash, role, department, github_username, github_avatar_url, github_profile_url, github_repos_count, github_top_languages)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     foreach ($users as $u) {
         $stmtUser->execute($u);
     }
 
-    // 2. Semester
-    $pdo->exec("INSERT INTO semesters (name, is_active) VALUES ('Ganjil 2026/2027', 1)");
+    // 2. Semesters (1 historis + 1 aktif untuk mendukung akumulasi lintas semester)
+    $pdo->exec("INSERT INTO semesters (name, academic_year, term, is_active) VALUES
+        ('Genap 2025/2026', '2025/2026', 'Genap', 0),
+        ('Ganjil 2026/2027', '2026/2027', 'Ganjil', 1)
+    ");
 
-    // 3. Courses
+    // 3. Courses (termasuk 1 MK semester sebelumnya untuk demo portofolio akumulasi Asprak)
     $pdo->exec("INSERT INTO courses (code, name, sks, semester_id) VALUES
-        ('IF201P', 'Praktikum Pemrograman Web', 1, 1),
-        ('IF204P', 'Praktikum Basis Data', 1, 1)
+        ('IF102P', 'Praktikum Algoritma & Struktur Data', 1, 1),
+        ('IF201P', 'Praktikum Pemrograman Web', 1, 2),
+        ('IF204P', 'Praktikum Basis Data', 1, 2)
     ");
 
     // 4. Classes (dosen_id=2,3; asprak_id=4,5)
     $pdo->exec("INSERT INTO classes (course_id, class_name, room, schedule_day, schedule_time, dosen_id, asprak_id, weight_pretest, weight_practice, weight_report, weight_responsi) VALUES
-        (1, 'Kelas A - Web Fullstack', 'Lab RPL 1', 'Senin', '08:00 - 10:00', 2, 4, 15, 25, 35, 25),
-        (2, 'Kelas B - Basis Data', 'Lab Basis Data', 'Rabu', '13:00 - 15:00', 2, 4, 20, 20, 35, 25)
+        (1, 'Kelas A - Algodat (Arsip)', 'Lab Komputasi 1', 'Selasa', '10:00 - 12:00', 2, 4, 15, 25, 35, 25),
+        (2, 'Kelas A - Web Fullstack', 'Lab RPL 1', 'Senin', '08:00 - 10:00', 2, 4, 15, 25, 35, 25),
+        (3, 'Kelas B - Basis Data', 'Lab Basis Data', 'Rabu', '13:00 - 15:00', 2, 4, 20, 20, 35, 25)
+    ");
+
+    // 4b. Multi-Asprak Pivot (Kelas Web Fullstack dipegang oleh 2 Asprak: Dimas + Siti!)
+    $pdo->exec("INSERT INTO class_asprak (class_id, asprak_id, is_lead) VALUES
+        (1, 4, 1),
+        (2, 4, 1),
+        (2, 5, 0),
+        (3, 4, 1)
     ");
 
     // 5. Enrollments (praktikan_id = 6, 7, 8)
     $pdo->exec("INSERT INTO enrollments (class_id, praktikan_id, responsi_score, final_score, final_grade, validation_status, dosen_note) VALUES
-        (1, 6, 88, 86.55, 'A', 'submitted', NULL),
-        (1, 7, 92, 90.85, 'A', 'approved', 'Sangat baik, laporan rapi dan tepat waktu.'),
-        (1, 8, 76, 77.75, 'B+', 'draft', NULL),
-        (2, 6, NULL, NULL, NULL, 'draft', NULL),
-        (2, 7, NULL, NULL, NULL, 'draft', NULL)
+        (1, 6, 85, 86.00, 'A', 'approved', 'Lulus semester Genap 2025/2026.'),
+        (1, 7, 89, 89.50, 'A', 'approved', 'Sangat baik.'),
+        (2, 6, 88, 86.55, 'A', 'submitted', NULL),
+        (2, 7, 92, 90.85, 'A', 'approved', 'Sangat baik, laporan rapi dan tepat waktu.'),
+        (2, 8, 76, 77.75, 'B+', 'draft', NULL),
+        (3, 6, NULL, NULL, NULL, 'draft', NULL),
+        (3, 7, NULL, NULL, NULL, 'draft', NULL)
     ");
 
     // Pastikan folder upload dan file contoh tersedia
-    $modDir = __DIR__ . '/../uploads/modules';
-    $repDir = __DIR__ . '/../uploads/reports';
-    $sigDir = __DIR__ . '/../uploads/signatures';
+    $modDir    = __DIR__ . '/../uploads/modules';
+    $repDir    = __DIR__ . '/../uploads/reports';
+    $sigDir    = __DIR__ . '/../uploads/signatures';
     $selfieDir = __DIR__ . '/../uploads/selfies';
-    foreach ([$modDir, $repDir, $sigDir, $selfieDir] as $dir) {
+    $proofDir  = __DIR__ . '/../uploads/proofs';
+    foreach ([$modDir, $repDir, $sigDir, $selfieDir, $proofDir] as $dir) {
         if (!is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
     }
 
     $sampleMod = $modDir . '/modul1_html_css.txt';
-    file_put_contents($sampleMod, "MODUL 1: HTML5 SEMANTIK & CSS MODERN\n\nTujuan:\n1. Memahami struktur dokumen HTML5.\n2. Menerapkan layout Flexbox dan CSS Grid.\n\nTugas Laporan:\nBuat halaman profil laboratorium responsif dan unggah laporan hasil uji coba.");
+    file_put_contents($sampleMod, "MODUL 1: HTML5 SEMANTIK & CSS MODERN\n\nTujuan:\n1. Memahami struktur dokumen HTML5.\n2. Menerapkan layout Flexbox dan CSS Grid.\n\nTugas Laporan:\nBuat halaman profil laboratorium responsif dan unggah laporan atau kumpulkan link repository GitHub publik.");
 
     $sampleRep1 = $repDir . '/laporan_andi_modul1.txt';
     file_put_contents($sampleRep1, "LAPORAN PRAKTIKUM MODUL 1\nNama: Andi Saputra (230101001)\nHasil: Implementasi halaman responsif berhasil diuji pada desktop & mobile.");
@@ -342,32 +484,36 @@ function seed_initial_data(PDO $pdo): void
     $sampleRep2 = $repDir . '/laporan_nadia_modul1.txt';
     file_put_contents($sampleRep2, "LAPORAN PRAKTIKUM MODUL 1\nNama: Nadia Putri Lestari (230101002)\nHasil: Layout Flexbox & Grid lengkap beserta analisis performa.");
 
-    // 6. Modules
-    $pdo->exec("INSERT INTO modules (class_id, meeting_no, title, description, file_path, original_filename, deadline, created_by) VALUES
-        (1, 1, 'Modul 1: HTML5 Semantik & CSS Grid', 'Membangun struktur halaman web responsif menggunakan Flexbox dan Grid.', 'modules/modul1_html_css.txt', 'Modul_1_HTML_CSS.txt', '2026-12-26 23:59', 2),
-        (1, 2, 'Modul 2: PHP Dasar & Form Handling', 'Membuat pemrosesan form POST/GET, validasi input, dan session di PHP.', NULL, NULL, '2027-01-05 23:59', 2),
-        (2, 1, 'Modul 1: Perancangan ERD & Normalisasi', 'Merancang skema relasional hingga bentuk normal ketiga (3NF).', NULL, NULL, '2027-01-06 23:59', 2)
+    // 6. Modules (dengan contoh starter_repo_url GitHub)
+    $pdo->exec("INSERT INTO modules (class_id, meeting_no, title, description, file_path, original_filename, starter_repo_url, deadline, created_by) VALUES
+        (1, 1, 'Modul 1: Array & Linked List', 'Implementasi struktur data dasar.', NULL, NULL, NULL, '2026-03-15 23:59', 2),
+        (2, 1, 'Modul 1: HTML5 Semantik & CSS Grid', 'Membangun struktur halaman web responsif menggunakan Flexbox dan Grid.', 'modules/modul1_html_css.txt', 'Modul_1_HTML_CSS.txt', 'https://github.com/kttsumantre/project-web-asprak', '2026-12-26 23:59', 2),
+        (2, 2, 'Modul 2: PHP Dasar & Form Handling', 'Membuat pemrosesan form POST/GET, validasi input, dan session di PHP.', NULL, NULL, 'https://github.com/kttsumantre/project-web-asprak', '2027-01-05 23:59', 2),
+        (3, 1, 'Modul 1: Perancangan ERD & Normalisasi', 'Merancang skema relasional hingga bentuk normal ketiga (3NF).', NULL, NULL, NULL, '2027-01-06 23:59', 2)
     ");
 
-    // 7. Sessions & BAP (lengkap dengan lokasi contoh)
+    // 7. Sessions & BAP (termasuk sesi semester lalu + semester aktif)
     $pdo->exec("INSERT INTO sessions (class_id, module_id, session_date, token, is_open, bap_summary, bap_status, asprak_latitude, asprak_longitude, asprak_location_label, created_by, verified_by) VALUES
-        (1, 1, '2026-12-21', 'WEB101', 0, 'Seluruh praktikan hadir tepat waktu dan menyelesaikan latihan layout grid.', 'verified', -8.670458, 115.212629, 'Lab RPL 1 — Gedung Teknik', 4, 2),
-        (1, 2, '2026-12-28', 'PHP202', 1, 'Sesi praktikum PHP Form Handling sedang berlangsung di Lab RPL 1.', 'pending', -8.670458, 115.212629, 'Lab RPL 1 — Gedung Teknik', 4, NULL)
+        (1, 1, '2026-03-10', 'ALG101', 0, 'Sesi Algoritma & Struktur Data semester lalu berjalan lancar.', 'verified', -8.670458, 115.212629, 'Lab Komputasi 1', 4, 2),
+        (2, 2, '2026-12-21', 'WEB101', 0, 'Seluruh praktikan hadir tepat waktu dan menyelesaikan latihan layout grid.', 'verified', -8.670458, 115.212629, 'Lab RPL 1 — Gedung Teknik', 4, 2),
+        (2, 3, '2026-12-28', 'PHP202', 1, 'Sesi praktikum PHP Form Handling sedang berlangsung di Lab RPL 1.', 'pending', -8.670458, 115.212629, 'Lab RPL 1 — Gedung Teknik', 4, NULL)
     ");
 
-    // 8. Attendances (termasuk contoh 1 pending validasi untuk didemokan di portal Asprak)
+    // 8. Attendances
     $pdo->exec("INSERT INTO attendances (session_id, praktikan_id, status, latitude, longitude, location_label, validation_status, validated_by, validated_at) VALUES
-        (1, 6, 'hadir', -8.670460, 115.212632, 'Lab RPL 1 (Area Kampus)', 'approved', 4, datetime('now', '-5 days')),
-        (1, 7, 'hadir', -8.670455, 115.212625, 'Lab RPL 1 (Area Kampus)', 'approved', 4, datetime('now', '-5 days')),
-        (1, 8, 'izin', NULL, NULL, 'Izin kegiatan organisasi', 'approved', 4, datetime('now', '-5 days')),
-        (2, 7, 'hadir', -8.670462, 115.212630, 'Lab RPL 1 (GPS Terdeteksi)', 'pending', NULL, NULL)
+        (1, 6, 'hadir', -8.670460, 115.212632, 'Lab Komputasi 1', 'approved', 4, '2026-03-10 11:30:00'),
+        (1, 7, 'hadir', -8.670455, 115.212625, 'Lab Komputasi 1', 'approved', 4, '2026-03-10 11:30:00'),
+        (2, 6, 'hadir', -8.670460, 115.212632, 'Lab RPL 1 (Area Kampus)', 'approved', 4, datetime('now', '-5 days')),
+        (2, 7, 'hadir', -8.670455, 115.212625, 'Lab RPL 1 (Area Kampus)', 'approved', 4, datetime('now', '-5 days')),
+        (2, 8, 'izin', NULL, NULL, 'Izin kegiatan organisasi', 'approved', 4, datetime('now', '-5 days')),
+        (3, 7, 'hadir', -8.670462, 115.212630, 'Lab RPL 1 (GPS Terdeteksi)', 'pending', NULL, NULL)
     ");
 
-    // 9. Submissions
-    $pdo->exec("INSERT INTO submissions (module_id, praktikan_id, file_path, original_filename, student_note, pretest_score, practice_score, report_score, asprak_feedback, status, graded_by, graded_at) VALUES
-        (1, 6, 'reports/laporan_andi_modul1.txt', 'Laporan_Modul1_Andi.txt', 'Sudah melampirkan screenshot tampilan mobile.', 85, 84, 88, 'Struktur HTML rapi, tambahkan penjelasan media query di bab pembahasan.', 'graded', 4, datetime('now', '-2 days')),
-        (1, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul1_Nadia.txt', 'Lengkap beserta source code.', 90, 90, 91, 'Sangat baik! Analisis lengkap dan bersih.', 'graded', 4, datetime('now', '-2 days')),
-        (1, 8, 'reports/laporan_andi_modul1.txt', 'Laporan_Modul1_Fajar.txt', 'Mohon koreksinya kak.', 75, 78, 80, 'Cukup baik, perbaiki penamaan class CSS.', 'graded', 4, datetime('now', '-1 days')),
-        (2, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul2_Nadia.txt', 'Upload laporan modul 2 lebih awal.', NULL, NULL, NULL, '', 'submitted', NULL, NULL)
+    // 9. Submissions (termasuk contoh link repo GitHub yang sudah terverifikasi On Time)
+    $pdo->exec("INSERT INTO submissions (module_id, praktikan_id, file_path, original_filename, repo_url, repo_full_name, repo_last_commit_at, repo_commit_count, repo_submission_status, repo_checked_at, student_note, pretest_score, practice_score, report_score, asprak_feedback, status, graded_by, graded_at) VALUES
+        (2, 6, 'reports/laporan_andi_modul1.txt', 'Laporan_Modul1_Andi.txt', 'https://github.com/kttsumantre/project-web-asprak', 'kttsumantre/project-web-asprak', '2026-12-25 20:15:00', 5, 'on_time', '2026-12-25 20:20:00', 'Sudah melampirkan screenshot tampilan mobile dan repo GitHub.', 85, 84, 88, 'Struktur HTML rapi, tambahkan penjelasan media query di bab pembahasan.', 'graded', 4, datetime('now', '-2 days')),
+        (2, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul1_Nadia.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Lengkap beserta source code.', 90, 90, 91, 'Sangat baik! Analisis lengkap dan bersih.', 'graded', 4, datetime('now', '-2 days')),
+        (2, 8, 'reports/laporan_andi_modul1.txt', 'Laporan_Modul1_Fajar.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Mohon koreksinya kak.', 75, 78, 80, 'Cukup baik, perbaiki penamaan class CSS.', 'graded', 4, datetime('now', '-1 days')),
+        (3, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul2_Nadia.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Upload laporan modul 2 lebih awal.', NULL, NULL, NULL, '', 'submitted', NULL, NULL)
     ");
 }

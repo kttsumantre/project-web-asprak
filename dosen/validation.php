@@ -8,15 +8,21 @@ $user = require_role('dosen');
 $pdo = get_db();
 $dosenId = (int)$user['id'];
 
-$stmtClasses = $pdo->prepare(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name, a.name AS asprak_name
-     FROM classes cl
-     INNER JOIN courses co ON co.id = cl.course_id
-     INNER JOIN users a ON a.id = cl.asprak_id
-     WHERE cl.dosen_id = ?
-     ORDER BY cl.id ASC'
-);
-$stmtClasses->execute([$dosenId]);
+$selectedSem = get_selected_semester_id($pdo);
+$clsSql = 'SELECT cl.*, co.code AS course_code, co.name AS course_name, sem.name AS semester_name, a.name AS asprak_name
+           FROM classes cl
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters sem ON sem.id = co.semester_id
+           INNER JOIN users a ON a.id = cl.asprak_id
+           WHERE cl.dosen_id = ?';
+$clsParams = [$dosenId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY cl.id ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $classes = $stmtClasses->fetchAll();
 
 $selectedClassId = (int)($_GET['class_id'] ?? ($classes[0]['id'] ?? 0));
@@ -114,17 +120,17 @@ if ($selectedClass) {
 }
 
 render_header(
-    'Validasi Nilai Akhir & Verifikasi BAP',
+    t('d_val_title'),
     $user,
     'dosen/validation.php',
-    'Setujui nilai akhir mahasiswa dan verifikasi kehadiran fisik Asprak melalui TTD digital & lokasi GPS.'
+    t('d_val_sub')
 );
 ?>
 
 <div class="card">
     <div class="card-body flex items-center justify-between flex-wrap gap-3">
         <form method="GET" class="flex items-center gap-3 flex-wrap">
-            <label style="margin:0;">Pilih Kelas:</label>
+            <label style="margin:0;"><?= e(t('select_class')) ?>:</label>
             <select name="class_id" onchange="this.form.submit()" style="max-width:420px;">
                 <?php foreach ($classes as $cl): ?>
                     <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $selectedClassId ? 'selected' : '' ?>>
@@ -138,7 +144,7 @@ render_header(
             <form method="POST">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="approve_all_submitted">
-                <button type="submit" class="btn btn-success btn-sm">&#10003; Setujui Semua yang Diajukan Asprak</button>
+                <button type="submit" class="btn btn-success btn-sm">&#10003; <?= e(t('d_val_approve_all')) ?></button>
             </form>
         <?php endif; ?>
     </div>
@@ -148,10 +154,10 @@ render_header(
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Validasi Nilai Akhir Praktikan — <?= e($selectedClass['course_code']) ?></h3>
+            <h3><?= e(t('col_grade_validation')) ?> — <?= e($selectedClass['course_code']) ?></h3>
             <p>
-                Asprak: <strong><?= e($selectedClass['asprak_name']) ?></strong> &bull;
-                Bobot: Pretest <?= (int)$selectedClass['weight_pretest'] ?>%, Praktikum <?= (int)$selectedClass['weight_practice'] ?>%, Laporan <?= (int)$selectedClass['weight_report'] ?>%, Responsi <?= (int)$selectedClass['weight_responsi'] ?>%.
+                <?= e(t('role_asprak')) ?>: <strong><?= e($selectedClass['asprak_name']) ?></strong> &bull;
+                <?= e(t('col_weights')) ?>: Pre <?= (int)$selectedClass['weight_pretest'] ?>%, Lab <?= (int)$selectedClass['weight_practice'] ?>%, Rep <?= (int)$selectedClass['weight_report'] ?>%, Exam <?= (int)$selectedClass['weight_responsi'] ?>%.
             </p>
         </div>
     </div>
@@ -159,13 +165,13 @@ render_header(
         <table>
             <thead>
                 <tr>
-                    <th>Praktikan</th>
-                    <th>Hadir Sah</th>
-                    <th>Avg Pre / Prak / Lap</th>
-                    <th>Responsi</th>
-                    <th>Nilai Akhir</th>
-                    <th>Status Validasi</th>
-                    <th>Keputusan Dosen</th>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th><?= e(t('col_attendance')) ?></th>
+                    <th>Avg Pre / Lab / Rep</th>
+                    <th>Exam</th>
+                    <th><?= e(t('col_final_grade')) ?></th>
+                    <th><?= e(t('status')) ?></th>
+                    <th><?= e(t('d_val_decision')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -208,10 +214,10 @@ render_header(
                                 <input type="hidden" name="enrollment_id" value="<?= (int)$st['id'] ?>">
                                 <input type="text" name="dosen_note" value="<?= e($st['dosen_note'] ?? '') ?>" placeholder="Catatan validasi / revisi..." style="margin-bottom:6px;padding:6px 8px;font-size:12px;">
                                 <div class="flex gap-2 flex-wrap">
-                                    <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm">Approve</button>
-                                    <button type="submit" name="decision" value="revision" class="btn btn-warning btn-sm">Revisi</button>
+                                    <button type="submit" name="decision" value="approved" class="btn btn-success btn-sm"><?= e(t('d_val_approve')) ?></button>
+                                    <button type="submit" name="decision" value="revision" class="btn btn-warning btn-sm"><?= e(t('d_val_revision')) ?></button>
                                     <?php if ($st['validation_status'] === 'approved'): ?>
-                                        <button type="submit" name="decision" value="draft" class="btn btn-outline btn-sm">Buka Kunci</button>
+                                        <button type="submit" name="decision" value="draft" class="btn btn-outline btn-sm"><?= e(t('d_val_unlock')) ?></button>
                                     <?php endif; ?>
                                 </div>
                             </form>
@@ -219,7 +225,7 @@ render_header(
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$students): ?>
-                    <tr><td colspan="7" class="empty-state">Belum ada praktikan di kelas ini.</td></tr>
+                    <tr><td colspan="7" class="empty-state"><?= e(t('no_data')) ?></td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
@@ -229,20 +235,20 @@ render_header(
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Verifikasi Berita Acara Praktikum (BAP) &amp; Bukti Kehadiran Asprak</h3>
-            <p>Periksa tanda tangan digital dan lokasi GPS Asprak saat membuka sesi sebelum memverifikasi BAP.</p>
+            <h3><?= e(l('Verifikasi Berita Acara Praktikum (BAP) & Bukti Kehadiran Asprak', 'Verify Lab Session Logs (BAP) & Assistant Attendance Evidence')) ?></h3>
+            <p><?= e(l('Periksa tanda tangan digital dan lokasi GPS Asprak saat membuka sesi sebelum memverifikasi BAP.', 'Inspect the assistant\'s digital signature and GPS coordinates before verifying each session log.')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Tanggal &amp; Modul</th>
-                    <th>Asprak</th>
-                    <th>TTD Digital Asprak</th>
-                    <th>Lokasi Asprak</th>
-                    <th>Ringkasan BAP</th>
-                    <th>Aksi</th>
+                    <th><?= e(t('col_date_module')) ?></th>
+                    <th><?= e(t('col_asprak')) ?></th>
+                    <th><?= e(t('att_ready_sig')) ?></th>
+                    <th><?= e(t('col_location')) ?></th>
+                    <th>BAP</th>
+                    <th><?= e(t('actions')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -284,10 +290,10 @@ render_header(
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="verify_bap">
                                     <input type="hidden" name="session_id" value="<?= (int)$ses['id'] ?>">
-                                    <button type="submit" class="btn btn-primary btn-sm">Verifikasi BAP</button>
+                                    <button type="submit" class="btn btn-primary btn-sm"><?= e(t('d_val_verify_bap')) ?></button>
                                 </form>
                             <?php else: ?>
-                                <span class="badge badge-success">Terverifikasi</span>
+                                <span class="badge badge-success"><?= e(t('bap_verified')) ?></span>
                             <?php endif; ?>
                         </td>
                     </tr>

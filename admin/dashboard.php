@@ -7,23 +7,27 @@ require_once __DIR__ . '/../includes/grading.php';
 $user = require_role('admin');
 $pdo = get_db();
 
+$selectedSem = get_selected_semester_id($pdo);
+$semWhere = $selectedSem !== 'all' ? ' WHERE co.semester_id = ' . (int)$selectedSem : '';
+
 $counts = [
     'dosen'     => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'dosen' AND is_active = 1")->fetchColumn(),
     'asprak'    => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'asprak' AND is_active = 1")->fetchColumn(),
     'praktikan' => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'praktikan' AND is_active = 1")->fetchColumn(),
-    'classes'   => (int)$pdo->query("SELECT COUNT(*) FROM classes")->fetchColumn(),
+    'classes'   => (int)$pdo->query("SELECT COUNT(*) FROM classes cl INNER JOIN courses co ON co.id = cl.course_id{$semWhere}")->fetchColumn(),
 ];
 
 $classes = $pdo->query(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name,
-            d.name AS dosen_name, a.name AS asprak_name, a.github_username AS asprak_gh, a.github_avatar_url AS asprak_avatar,
+    "SELECT cl.*, co.code AS course_code, co.name AS course_name, sem.name AS semester_name,
+            d.name AS dosen_name,
             (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = cl.id) AS total_praktikan,
-            (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = cl.id AND e.validation_status = "approved") AS approved_count
+            (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = cl.id AND e.validation_status = 'approved') AS approved_count
      FROM classes cl
      INNER JOIN courses co ON co.id = cl.course_id
+     INNER JOIN semesters sem ON sem.id = co.semester_id
      INNER JOIN users d ON d.id = cl.dosen_id
-     INNER JOIN users a ON a.id = cl.asprak_id
-     ORDER BY cl.id DESC'
+     {$semWhere}
+     ORDER BY cl.id DESC"
 )->fetchAll();
 
 $recentSessions = $pdo->query(
@@ -36,10 +40,10 @@ $recentSessions = $pdo->query(
 )->fetchAll();
 
 render_header(
-    'Ringkasan Laboratorium',
+    t('adm_dash_title'),
     $user,
     'admin/dashboard.php',
-    'Kelola akun 4 peran, jadwal ruangan laboratorium, serta pantau validasi nilai dan berita acara Asprak.'
+    t('adm_dash_sub')
 );
 ?>
 
@@ -48,47 +52,47 @@ render_header(
         <?= render_avatar($user, 'avatar-lg') ?>
         <div>
             <h2><?= e(greeting_by_hour()) ?>, <?= e($user['name']) ?></h2>
-            <p><?= $counts['classes'] ?> kelas aktif &bull; <?= $counts['asprak'] ?> Asprak &bull; <?= $counts['praktikan'] ?> Praktikan terdaftar</p>
+            <p><?= e(t('adm_dash_hero_meta', ['classes' => $counts['classes'], 'asprak' => $counts['asprak'], 'praktikan' => $counts['praktikan']])) ?></p>
         </div>
     </div>
     <div class="hero-welcome-actions">
-        <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-primary">+ Kelola Akun</a>
-        <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-outline">Plotting Kelas</a>
+        <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-primary">+ <?= e(t('nav_admin_users')) ?></a>
+        <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-outline"><?= e(t('nav_admin_courses')) ?></a>
     </div>
 </section>
 
 <div class="guide-banner" data-guide-key="admin_v1">
     <div class="guide-header">
         <div>
-            <h3>Panduan Cepat Admin Lab</h3>
-            <p>Ikuti alur singkat ini setiap awal semester agar kelas siap digunakan Dosen, Asprak, dan Praktikan.</p>
+            <h3><?= e(t('adm_guide_title')) ?></h3>
+            <p><?= e(t('adm_guide_sub')) ?></p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('admin_v1')">Sembunyikan</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('admin_v1')"><?= e(t('hide')) ?></button>
     </div>
     <div class="guide-steps">
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 1</span></div>
-                <div class="guide-step-title">Daftarkan Akun &amp; GitHub</div>
-                <div class="guide-step-desc">Buat akun Dosen, Asprak, dan Praktikan lengkap dengan username GitHub.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('adm_guide_1_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('adm_guide_1_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('admin/users.php')) ?>">Kelola Akun &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('admin/users.php')) ?>"><?= e(t('nav_admin_users')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 2</span></div>
-                <div class="guide-step-title">Plotting Mata Kuliah &amp; Lab</div>
-                <div class="guide-step-desc">Atur jadwal ruangan, Dosen Pengampu, dan Asprak penanggung jawab.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('adm_guide_2_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('adm_guide_2_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('admin/courses.php')) ?>">Atur Kelas &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('admin/courses.php')) ?>"><?= e(t('nav_admin_courses')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 3</span></div>
-                <div class="guide-step-title">Masukkan Peserta &amp; Export</div>
-                <div class="guide-step-desc">Assign praktikan ke kelas dan unduh rekap CSV nilai maupun log Asprak.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('adm_guide_3_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('adm_guide_3_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('admin/enrollments.php')) ?>">Peserta &amp; Rekap &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('admin/attendance_recap.php')) ?>"><?= e(t('nav_admin_recap')) ?> &rarr;</a>
         </div>
     </div>
 </div>
@@ -96,59 +100,59 @@ render_header(
 <div class="stats-grid">
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Kelas Praktikum Aktif</span>
+            <span class="stat-label"><?= e(t('adm_kpi_classes')) ?></span>
             <span class="stat-icon teal"><?= render_svg_icon('book') ?></span>
         </div>
         <div class="stat-value"><?= $counts['classes'] ?></div>
-        <div class="stat-sub">Terjadwal pada semester aktif</div>
+        <div class="stat-sub"><?= e(t('adm_kpi_classes_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Dosen Pengampu</span>
+            <span class="stat-label"><?= e(t('adm_kpi_dosen')) ?></span>
             <span class="stat-icon green"><?= render_svg_icon('users') ?></span>
         </div>
         <div class="stat-value"><?= $counts['dosen'] ?></div>
-        <div class="stat-sub">Akun dosen aktif</div>
+        <div class="stat-sub"><?= e(t('adm_kpi_dosen_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Asprak / Aslab</span>
+            <span class="stat-label"><?= e(t('adm_kpi_asprak')) ?></span>
             <span class="stat-icon amber"><?= render_svg_icon('award') ?></span>
         </div>
         <div class="stat-value"><?= $counts['asprak'] ?></div>
-        <div class="stat-sub">Asisten bertugas di lab</div>
+        <div class="stat-sub"><?= e(t('adm_kpi_asprak_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Mahasiswa Praktikan</span>
+            <span class="stat-label"><?= e(t('adm_kpi_praktikan')) ?></span>
             <span class="stat-icon blue"><?= render_svg_icon('users') ?></span>
         </div>
         <div class="stat-value"><?= $counts['praktikan'] ?></div>
-        <div class="stat-sub">Peserta terdaftar</div>
+        <div class="stat-sub"><?= e(t('adm_kpi_praktikan_sub')) ?></div>
     </div>
 </div>
 
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Kelas &amp; Plotting Laboratorium</h3>
-            <p>Pantau pembagian Dosen, Asprak, jadwal ruangan, dan progres validasi nilai akhir.</p>
+            <h3><?= e(l('Kelas & Plotting Laboratorium', 'Lab Classes & Plotting')) ?></h3>
+            <p><?= e(l('Pantau pembagian Dosen, Multi-Asprak, jadwal ruangan, dan progres validasi nilai akhir.', 'Monitor lecturers, multi-assistant teams, room schedules, and final grade validation progress.')) ?></p>
         </div>
         <div class="flex gap-2">
-            <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-primary btn-sm">+ Kelola Kelas</a>
-            <a href="<?= e(app_url('admin/enrollments.php')) ?>" class="btn btn-outline btn-sm">Rekap &amp; Export</a>
+            <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-primary btn-sm">+ <?= e(t('nav_admin_courses_short')) ?></a>
+            <a href="<?= e(app_url('admin/enrollments.php')) ?>" class="btn btn-outline btn-sm"><?= e(t('nav_admin_enrollments_short')) ?></a>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Mata Kuliah &amp; Kelas</th>
-                    <th>Jadwal &amp; Lab</th>
-                    <th>Dosen Pengampu</th>
-                    <th>Asprak / Aslab</th>
-                    <th>Peserta</th>
-                    <th>Validasi Nilai</th>
+                    <th><?= e(t('col_course_class')) ?></th>
+                    <th><?= e(t('col_schedule_room')) ?></th>
+                    <th><?= e(t('col_dosen')) ?></th>
+                    <th><?= e(t('col_asprak')) ?></th>
+                    <th><?= e(t('col_students')) ?></th>
+                    <th><?= e(t('col_grade_validation')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -164,9 +168,14 @@ render_header(
                         </td>
                         <td><?= e($cl['dosen_name']) ?></td>
                         <td>
-                            <div class="user-inline">
-                                <?= render_avatar(['name' => $cl['asprak_name'], 'github_username' => $cl['asprak_gh'], 'github_avatar_url' => $cl['asprak_avatar']], 'avatar-xs') ?>
-                                <span><?= e($cl['asprak_name']) ?></span>
+                            <?php $team = get_class_aspraks($pdo, (int)$cl['id']); ?>
+                            <div style="display:grid;gap:4px;">
+                                <?php foreach ($team as $tm): ?>
+                                    <div class="user-inline">
+                                        <?= render_avatar($tm, 'avatar-xs') ?>
+                                        <span class="text-sm"><?= e($tm['name']) ?></span>
+                                    </div>
+                                <?php endforeach; ?>
                             </div>
                         </td>
                         <td><strong><?= (int)$cl['total_praktikan'] ?></strong> mhs</td>
@@ -188,19 +197,19 @@ render_header(
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Berita Acara Praktikum (BAP) Asprak Terbaru</h3>
-            <p>Log kehadiran jaga lab Asprak beserta bukti tanda tangan digital &amp; koordinat lokasi.</p>
+            <h3><?= e(l('Berita Acara Praktikum (BAP) Asprak Terbaru', 'Recent Assistant Session Logs (BAP)')) ?></h3>
+            <p><?= e(l('Log kehadiran jaga lab Asprak beserta bukti tanda tangan digital & koordinat lokasi.', 'Assistant session records with digital signature & GPS location evidence.')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Tanggal &amp; Kelas</th>
-                    <th>Asprak</th>
-                    <th>Bukti TTD &amp; Lokasi</th>
-                    <th>Ringkasan BAP</th>
-                    <th>Verifikasi Dosen</th>
+                    <th><?= e(t('col_date_class')) ?></th>
+                    <th><?= e(t('col_asprak')) ?></th>
+                    <th><?= e(t('col_evidence')) ?></th>
+                    <th>BAP</th>
+                    <th><?= e(t('status')) ?></th>
                 </tr>
             </thead>
             <tbody>

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Modul perhitungan nilai akhir praktikum secara otomatis berdasarkan bobot kelas.
+ * Modul perhitungan nilai akhir praktikum & badge status i18n.
  */
 function score_to_letter(?float $score): ?string
 {
@@ -35,25 +35,32 @@ function grade_css_class(?string $letter): string
 function validation_badge(string $status): string
 {
     return match ($status) {
-        'approved'  => '<span class="badge badge-success">Tervalidasi Dosen</span>',
-        'submitted' => '<span class="badge badge-info">Menunggu Validasi Dosen</span>',
-        'revision'  => '<span class="badge badge-danger">Perlu Revisi Asprak</span>',
-        default     => '<span class="badge badge-neutral">Draft Penilaian</span>',
+        'approved'  => '<span class="badge badge-success">' . e(t('badge_val_approved')) . '</span>',
+        'submitted' => '<span class="badge badge-info">' . e(t('badge_val_submitted')) . '</span>',
+        'revision'  => '<span class="badge badge-danger">' . e(t('badge_val_revision')) . '</span>',
+        default     => '<span class="badge badge-neutral">' . e(t('badge_val_draft')) . '</span>',
     };
 }
 
 function submission_badge(string $status): string
 {
     return match ($status) {
-        'graded'   => '<span class="badge badge-success">Sudah Dinilai</span>',
-        'revision' => '<span class="badge badge-warning">Perlu Revisi</span>',
-        default    => '<span class="badge badge-info">Menunggu Koreksi</span>',
+        'graded'   => '<span class="badge badge-success">' . e(t('badge_sub_graded')) . '</span>',
+        'revision' => '<span class="badge badge-warning">' . e(t('badge_sub_revision')) . '</span>',
+        default    => '<span class="badge badge-info">' . e(t('badge_sub_submitted')) . '</span>',
     };
 }
 
-/**
- * Menghitung rata-rata komponen (pretest, praktikum, laporan) & nilai akhir berbobot untuk seorang praktikan di satu kelas.
- */
+function repo_status_badge(?string $status): string
+{
+    return match ($status) {
+        'on_time'     => '<span class="badge badge-success">' . e(t('repo_on_time')) . '</span>',
+        'late'        => '<span class="badge badge-danger">' . e(t('repo_late')) . '</span>',
+        'no_deadline' => '<span class="badge badge-info">' . e(t('repo_no_deadline')) . '</span>',
+        default       => '',
+    };
+}
+
 function recalculate_enrollment_grade(PDO $pdo, int $classId, int $praktikanId): array
 {
     $stmtClass = $pdo->prepare('SELECT weight_pretest, weight_practice, weight_report, weight_responsi FROM classes WHERE id = ?');

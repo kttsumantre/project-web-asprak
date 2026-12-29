@@ -1,5 +1,5 @@
--- Skema MySQL untuk SIM-LAB (Sistem Informasi Manajemen Asprak/Aslab)
--- Import file ini ke phpMyAdmin jika ingin menggunakan MySQL (DB_DRIVER = 'mysql')
+-- Skema MySQL untuk SIMLAB (Sistem Informasi Manajemen Laboratorium)
+-- Mendukung Multi-Asprak, Audit Log Absensi, Bukti Izin/Sakit, & 5 Integrasi GitHub
 
 CREATE DATABASE IF NOT EXISTS simlab_asprak CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE simlab_asprak;
@@ -13,12 +13,14 @@ CREATE TABLE users (
     role ENUM('admin', 'dosen', 'asprak', 'praktikan') NOT NULL,
     department VARCHAR(120) DEFAULT 'Teknik Informatika',
     is_active TINYINT(1) NOT NULL DEFAULT 1,
+    github_id VARCHAR(40) DEFAULT NULL,
     github_username VARCHAR(80) DEFAULT NULL,
     github_avatar_url VARCHAR(255) DEFAULT NULL,
     github_name VARCHAR(120) DEFAULT NULL,
     github_bio TEXT DEFAULT NULL,
     github_profile_url VARCHAR(255) DEFAULT NULL,
     github_repos_count INT DEFAULT NULL,
+    github_top_languages TEXT DEFAULT NULL,
     github_synced_at DATETIME DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
@@ -26,6 +28,8 @@ CREATE TABLE users (
 CREATE TABLE semesters (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(60) NOT NULL,
+    academic_year VARCHAR(20) DEFAULT '',
+    term ENUM('Ganjil', 'Genap') DEFAULT 'Ganjil',
     is_active TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
@@ -56,6 +60,17 @@ CREATE TABLE classes (
     CONSTRAINT fk_classes_asprak FOREIGN KEY (asprak_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE class_asprak (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT NOT NULL,
+    asprak_id INT NOT NULL,
+    is_lead TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_class_asprak (class_id, asprak_id),
+    CONSTRAINT fk_ca_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    CONSTRAINT fk_ca_user FOREIGN KEY (asprak_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE enrollments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     class_id INT NOT NULL,
@@ -81,6 +96,7 @@ CREATE TABLE modules (
     description TEXT,
     file_path VARCHAR(255) DEFAULT NULL,
     original_filename VARCHAR(255) DEFAULT NULL,
+    starter_repo_url VARCHAR(255) DEFAULT NULL,
     deadline VARCHAR(40) DEFAULT NULL,
     created_by INT NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -118,6 +134,8 @@ CREATE TABLE attendances (
     status ENUM('hadir', 'izin', 'sakit', 'alpha') NOT NULL DEFAULT 'hadir',
     signature_path VARCHAR(255) DEFAULT NULL,
     selfie_path VARCHAR(255) DEFAULT NULL,
+    proof_path VARCHAR(255) DEFAULT NULL,
+    proof_original_name VARCHAR(255) DEFAULT NULL,
     latitude DECIMAL(10,7) DEFAULT NULL,
     longitude DECIMAL(10,7) DEFAULT NULL,
     location_label VARCHAR(180) DEFAULT NULL,
@@ -126,19 +144,45 @@ CREATE TABLE attendances (
     validated_by INT DEFAULT NULL,
     validated_at DATETIME DEFAULT NULL,
     validation_note VARCHAR(255) DEFAULT NULL,
+    edited_by INT DEFAULT NULL,
+    edited_at DATETIME DEFAULT NULL,
     checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_attendance (session_id, praktikan_id),
     CONSTRAINT fk_att_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
     CONSTRAINT fk_att_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
-    CONSTRAINT fk_att_validator FOREIGN KEY (validated_by) REFERENCES users(id)
+    CONSTRAINT fk_att_validator FOREIGN KEY (validated_by) REFERENCES users(id),
+    CONSTRAINT fk_att_editor FOREIGN KEY (edited_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE attendance_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    attendance_id INT DEFAULT NULL,
+    session_id INT NOT NULL,
+    praktikan_id INT NOT NULL,
+    old_status VARCHAR(20) DEFAULT NULL,
+    new_status VARCHAR(20) NOT NULL,
+    old_validation_status VARCHAR(20) DEFAULT NULL,
+    new_validation_status VARCHAR(20) NOT NULL,
+    note VARCHAR(255) DEFAULT '',
+    changed_by INT NOT NULL,
+    changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_log_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+    CONSTRAINT fk_log_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_log_editor FOREIGN KEY (changed_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE submissions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     module_id INT NOT NULL,
     praktikan_id INT NOT NULL,
-    file_path VARCHAR(255) NOT NULL,
-    original_filename VARCHAR(255) NOT NULL,
+    file_path VARCHAR(255) NOT NULL DEFAULT '',
+    original_filename VARCHAR(255) NOT NULL DEFAULT '',
+    repo_url VARCHAR(255) DEFAULT NULL,
+    repo_full_name VARCHAR(160) DEFAULT NULL,
+    repo_last_commit_at VARCHAR(40) DEFAULT NULL,
+    repo_commit_count INT DEFAULT NULL,
+    repo_submission_status ENUM('on_time', 'late', 'no_deadline') DEFAULT NULL,
+    repo_checked_at DATETIME DEFAULT NULL,
     student_note TEXT,
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     pretest_score DECIMAL(5,2) DEFAULT NULL,

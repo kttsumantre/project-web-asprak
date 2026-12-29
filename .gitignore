@@ -1,10 +1,14 @@
+.env
+.env.local
 database/simlab.sqlite
 database/sessions/
 uploads/modules/*
 uploads/reports/*
 uploads/signatures/*
 uploads/selfies/*
+uploads/proofs/*
 !uploads/modules/.gitkeep
 !uploads/reports/.gitkeep
 !uploads/signatures/.gitkeep
 !uploads/selfies/.gitkeep
+!uploads/proofs/.gitkeep

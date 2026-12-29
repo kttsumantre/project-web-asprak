@@ -8,18 +8,24 @@ $user = require_role('asprak');
 $pdo = get_db();
 $asprakId = (int)$user['id'];
 
-$stmtClasses = $pdo->prepare(
-    'SELECT cl.*, co.code AS course_code, co.name AS course_name, d.name AS dosen_name,
-            (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = cl.id) AS total_students,
-            (SELECT COUNT(*) FROM submissions s INNER JOIN modules m ON m.id = s.module_id WHERE m.class_id = cl.id AND s.status = "submitted") AS ungraded_reports,
-            (SELECT COUNT(*) FROM attendances a INNER JOIN sessions ses ON ses.id = a.session_id WHERE ses.class_id = cl.id AND a.validation_status = "pending") AS pending_attendance
-     FROM classes cl
-     INNER JOIN courses co ON co.id = cl.course_id
-     INNER JOIN users d ON d.id = cl.dosen_id
-     WHERE cl.asprak_id = ?
-     ORDER BY cl.id ASC'
-);
-$stmtClasses->execute([$asprakId]);
+$selectedSem = get_selected_semester_id($pdo);
+$clsSql = 'SELECT cl.*, co.code AS course_code, co.name AS course_name, s.name AS semester_name, d.name AS dosen_name,
+                  (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = cl.id) AS total_students,
+                  (SELECT COUNT(*) FROM submissions sub INNER JOIN modules m ON m.id = sub.module_id WHERE m.class_id = cl.id AND sub.status = "submitted") AS ungraded_reports,
+                  (SELECT COUNT(*) FROM attendances a INNER JOIN sessions ses ON ses.id = a.session_id WHERE ses.class_id = cl.id AND a.validation_status = "pending") AS pending_attendance
+           FROM classes cl
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters s ON s.id = co.semester_id
+           INNER JOIN users d ON d.id = cl.dosen_id
+           WHERE (cl.asprak_id = ? OR EXISTS (SELECT 1 FROM class_asprak ca WHERE ca.class_id = cl.id AND ca.asprak_id = ?))';
+$clsParams = [$asprakId, $asprakId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY cl.id ASC';
+$stmtClasses = $pdo->prepare($clsSql);
+$stmtClasses->execute($clsParams);
 $classes = $stmtClasses->fetchAll();
 
 $ungradedTotal = array_sum(array_column($classes, 'ungraded_reports'));
@@ -37,19 +43,20 @@ $stmtPending = $pdo->prepare(
      INNER JOIN classes cl ON cl.id = m.class_id
      INNER JOIN courses co ON co.id = cl.course_id
      INNER JOIN users u ON u.id = s.praktikan_id
-     WHERE cl.asprak_id = ? AND s.status = "submitted"
+     WHERE (cl.asprak_id = ? OR EXISTS (SELECT 1 FROM class_asprak ca WHERE ca.class_id = cl.id AND ca.asprak_id = ?))
+       AND s.status = "submitted"
      ORDER BY s.submitted_at ASC LIMIT 8'
 );
-$stmtPending->execute([$asprakId]);
+$stmtPending->execute([$asprakId, $asprakId]);
 $pendingSubmissions = $stmtPending->fetchAll();
 
 $hasGithub = !empty($user['github_username']);
 
 render_header(
-    'Ringkasan Tugas Asprak / Aslab',
+    t('a_dash_title'),
     $user,
     'asprak/dashboard.php',
-    'Kelola sesi absensi TTD & lokasi, validasi foto wajah & kehadiran praktikan, koreksi laporan, dan ajukan nilai ke Dosen.'
+    t('a_dash_sub')
 );
 ?>
 
@@ -58,59 +65,59 @@ render_header(
         <?= render_avatar($user, 'avatar-lg') ?>
         <div>
             <h2><?= e(greeting_by_hour()) ?>, <?= e($user['name']) ?></h2>
-            <p><?= count($classes) ?> kelas didampingi &bull; <?= $pendingAttTotal ?> absen menunggu validasi &bull; <?= $ungradedTotal ?> laporan belum dinilai</p>
+            <p><?= e(t('a_dash_hero_meta', ['classes' => count($classes), 'pending_att' => $pendingAttTotal, 'ungraded' => $ungradedTotal])) ?></p>
         </div>
     </div>
     <div class="hero-welcome-actions">
         <a href="<?= e(app_url('asprak/sessions.php')) ?>" class="btn btn-accent">
-            <?= render_svg_icon('check') ?> Validasi Absen <?= $pendingAttTotal > 0 ? '(' . $pendingAttTotal . ')' : '' ?>
+            <?= render_svg_icon('check') ?> <?= e(t('a_dash_btn_validate')) ?> <?= $pendingAttTotal > 0 ? '(' . $pendingAttTotal . ')' : '' ?>
         </a>
-        <a href="<?= e(app_url('asprak/grading.php')) ?>" class="btn btn-outline">Koreksi Laporan</a>
+        <a href="<?= e(app_url('asprak/grading.php')) ?>" class="btn btn-outline"><?= e(t('a_dash_btn_grade')) ?></a>
     </div>
 </section>
 
 <div class="guide-banner" data-guide-key="asprak_v1">
     <div class="guide-header">
         <div>
-            <h3>Panduan Cepat Asprak / Aslab</h3>
-            <p>Ikuti 4 langkah ini agar alur jaga laboratorium dan penilaian berjalan rapi.</p>
+            <h3><?= e(t('a_guide_title')) ?></h3>
+            <p><?= e(t('a_guide_sub')) ?></p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('asprak_v1')">Sembunyikan</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('asprak_v1')"><?= e(t('hide')) ?></button>
     </div>
     <div class="guide-steps">
         <div class="guide-step <?= $hasGithub ? 'done' : '' ?>">
             <div>
                 <div class="guide-step-top">
-                    <span class="guide-step-num">Langkah 1 <?= $hasGithub ? '&bull; Selesai' : '' ?></span>
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?><?= $hasGithub ? ' &bull; ' . e(t('done')) : '' ?></span>
                 </div>
-                <div class="guide-step-title">Hubungkan Profil GitHub</div>
-                <div class="guide-step-desc">Sinkronkan foto profil &amp; tautan GitHub Anda di menu Profil.</div>
+                <div class="guide-step-title"><?= e(t('a_guide_1_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('a_guide_1_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('profile.php')) ?>"><?= $hasGithub ? 'Lihat Profil GitHub' : 'Hubungkan Sekarang' ?> &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('profile.php')) ?>"><?= e($hasGithub ? t('p_guide_1_cta_done') : t('p_guide_1_cta')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 2</span></div>
-                <div class="guide-step-title">Buka Sesi (TTD &amp; Lokasi)</div>
-                <div class="guide-step-desc">Bubuhkan TTD &amp; GPS saat di lab untuk membuat token presensi kelas.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('a_guide_2_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('a_guide_2_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('asprak/sessions.php')) ?>">Buka Sesi &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('asprak/sessions.php')) ?>"><?= e(t('a_guide_2_cta')) ?> &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 3</span></div>
-                <div class="guide-step-title">Validasi Foto, TTD &amp; GPS</div>
-                <div class="guide-step-desc">Periksa foto wajah, TTD, dan lokasi GPS praktikan lalu klik Setujui atau Tolak.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('a_guide_3_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('a_guide_3_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('asprak/sessions.php')) ?>">Validasi (<?= $pendingAttTotal ?> pending) &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('asprak/sessions.php')) ?>"><?= e(t('a_dash_btn_validate')) ?> (<?= $pendingAttTotal ?>) &rarr;</a>
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num">Langkah 4</span></div>
-                <div class="guide-step-title">Koreksi &amp; Ajukan Nilai</div>
-                <div class="guide-step-desc">Nilai laporan praktikan, isi responsi, lalu ajukan validasi ke Dosen.</div>
+                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span></div>
+                <div class="guide-step-title"><?= e(t('a_guide_4_title')) ?></div>
+                <div class="guide-step-desc"><?= e(t('a_guide_4_desc')) ?></div>
             </div>
-            <a class="guide-step-cta" href="<?= e(app_url('asprak/grading.php')) ?>">Koreksi Laporan &rarr;</a>
+            <a class="guide-step-cta" href="<?= e(app_url('asprak/grading.php')) ?>"><?= e(t('a_dash_btn_grade')) ?> &rarr;</a>
         </div>
     </div>
 </div>
@@ -118,54 +125,54 @@ render_header(
 <div class="stats-grid">
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Kelas Didampingi</span>
+            <span class="stat-label"><?= e(t('a_kpi_classes')) ?></span>
             <span class="stat-icon teal"><?= render_svg_icon('book') ?></span>
         </div>
         <div class="stat-value"><?= count($classes) ?></div>
-        <div class="stat-sub">Penugasan semester aktif</div>
+        <div class="stat-sub"><?= e(t('a_kpi_classes_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Absen Menunggu Validasi</span>
+            <span class="stat-label"><?= e(t('a_kpi_pending_att')) ?></span>
             <span class="stat-icon amber"><?= render_svg_icon('check') ?></span>
         </div>
         <div class="stat-value"><?= $pendingAttTotal ?></div>
-        <div class="stat-sub">Periksa TTD &amp; lokasi praktikan</div>
+        <div class="stat-sub"><?= e(t('a_kpi_pending_att_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Laporan Belum Dinilai</span>
+            <span class="stat-label"><?= e(t('a_kpi_ungraded')) ?></span>
             <span class="stat-icon blue"><?= render_svg_icon('edit') ?></span>
         </div>
         <div class="stat-value"><?= $ungradedTotal ?></div>
-        <div class="stat-sub">Menunggu koreksi &amp; feedback</div>
+        <div class="stat-sub"><?= e(t('a_kpi_ungraded_sub')) ?></div>
     </div>
     <div class="stat-card">
         <div class="stat-card-top">
-            <span class="stat-label">Sesi Jaga Lab (BAP)</span>
+            <span class="stat-label"><?= e(t('a_kpi_bap')) ?></span>
             <span class="stat-icon green"><?= render_svg_icon('calendar') ?></span>
         </div>
         <div class="stat-value"><?= $totalSessions ?></div>
-        <div class="stat-sub">Total pertemuan tercatat</div>
+        <div class="stat-sub"><?= e(t('a_kpi_bap_sub')) ?></div>
     </div>
 </div>
 
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Jadwal Kelas Praktikum Anda</h3>
-            <p>Kelola presensi token, validasi kehadiran praktikan, dan koreksi laporan di setiap kelas.</p>
+            <h3><?= e(t('a_schedule_title')) ?></h3>
+            <p><?= e(t('a_schedule_sub')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Mata Kuliah &amp; Kelas</th>
-                    <th>Jadwal &amp; Ruang Lab</th>
-                    <th>Validasi Absen</th>
-                    <th>Antrean Laporan</th>
-                    <th>Aksi Cepat</th>
+                    <th><?= e(t('col_course_class')) ?></th>
+                    <th><?= e(t('col_schedule_room')) ?></th>
+                    <th><?= e(t('a_dash_btn_validate')) ?></th>
+                    <th><?= e(t('col_reports')) ?></th>
+                    <th><?= e(t('quick_actions')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -173,30 +180,31 @@ render_header(
                     <tr>
                         <td>
                             <div class="font-bold"><?= e($cl['course_code']) ?> — <?= e($cl['course_name']) ?></div>
-                            <div class="text-xs text-muted"><?= e($cl['class_name']) ?> &bull; Dosen: <?= e($cl['dosen_name']) ?></div>
+                            <div class="text-xs text-muted"><?= e($cl['class_name']) ?> &bull; <?= e(t('role_dosen')) ?>: <?= e($cl['dosen_name']) ?></div>
                         </td>
                         <td>
                             <div><?= e($cl['schedule_day']) ?>, <?= e($cl['schedule_time']) ?></div>
-                            <div class="text-xs text-muted"><?= e($cl['room']) ?> (<?= (int)$cl['total_students'] ?> mhs)</div>
+                            <div class="text-xs text-muted"><?= e($cl['room']) ?> (<?= (int)$cl['total_students'] ?> <?= e(t('students_unit')) ?>)</div>
                         </td>
                         <td>
                             <?php if ((int)$cl['pending_attendance'] > 0): ?>
-                                <span class="badge badge-warning"><?= (int)$cl['pending_attendance'] ?> Perlu Validasi</span>
+                                <span class="badge badge-warning"><?= (int)$cl['pending_attendance'] ?> <?= e(l('Perlu Validasi', 'Pending')) ?></span>
                             <?php else: ?>
-                                <span class="badge badge-success">Aman</span>
+                                <span class="badge badge-success"><?= e(l('Aman', 'Clear')) ?></span>
                             <?php endif; ?>
                         </td>
                         <td>
                             <?php if ((int)$cl['ungraded_reports'] > 0): ?>
-                                <span class="badge badge-info"><?= (int)$cl['ungraded_reports'] ?> Belum Dinilai</span>
+                                <span class="badge badge-info"><?= (int)$cl['ungraded_reports'] ?> <?= e(l('Belum Dinilai', 'Ungraded')) ?></span>
                             <?php else: ?>
-                                <span class="badge badge-success">Terkoreksi</span>
+                                <span class="badge badge-success"><?= e(l('Terkoreksi', 'Reviewed')) ?></span>
                             <?php endif; ?>
                         </td>
                         <td>
                             <div class="flex gap-2 flex-wrap">
-                                <a href="<?= e(app_url('asprak/sessions.php?class_id=' . (int)$cl['id'])) ?>" class="btn btn-outline btn-sm">Absensi &amp; TTD</a>
-                                <a href="<?= e(app_url('asprak/grading.php?class_id=' . (int)$cl['id'])) ?>" class="btn btn-primary btn-sm">Koreksi Nilai</a>
+                                <a href="<?= e(app_url('asprak/sessions.php?class_id=' . (int)$cl['id'])) ?>" class="btn btn-outline btn-sm"><?= e(t('nav_asprak_sessions_short')) ?></a>
+                                <a href="<?= e(app_url('asprak/attendance_recap.php?class_id=' . (int)$cl['id'])) ?>" class="btn btn-outline btn-sm"><?= e(t('nav_asprak_recap_short')) ?></a>
+                                <a href="<?= e(app_url('asprak/grading.php?class_id=' . (int)$cl['id'])) ?>" class="btn btn-primary btn-sm"><?= e(t('nav_asprak_grading_short')) ?></a>
                             </div>
                         </td>
                     </tr>
@@ -209,19 +217,19 @@ render_header(
 <div class="card">
     <div class="card-header">
         <div>
-            <h3>Antrean Laporan Praktikan Menunggu Koreksi</h3>
-            <p>Unduh berkas laporan dan berikan nilai beserta catatan perbaikan.</p>
+            <h3><?= e(t('a_queue_title')) ?></h3>
+            <p><?= e(t('a_queue_sub')) ?></p>
         </div>
     </div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
-                    <th>Praktikan</th>
-                    <th>Kelas &amp; Modul</th>
-                    <th>File Laporan</th>
-                    <th>Waktu Unggah</th>
-                    <th>Aksi</th>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th><?= e(t('col_course_class')) ?></th>
+                    <th><?= e(t('col_reports')) ?></th>
+                    <th><?= e(t('col_time')) ?></th>
+                    <th><?= e(t('actions')) ?></th>
                 </tr>
             </thead>
             <tbody>
@@ -241,16 +249,21 @@ render_header(
                             <div class="text-xs text-muted"><?= e($sub['class_name']) ?></div>
                         </td>
                         <td>
-                            <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$sub['id'])) ?>">Unduh: <?= e($sub['original_filename']) ?></a>
+                            <?php if (!empty($sub['repo_url'])): ?>
+                                <a class="github-badge-link" href="<?= e($sub['repo_url']) ?>" target="_blank" rel="noopener"><?= render_svg_icon('github') ?> <?= e($sub['repo_full_name'] ?: 'Repo') ?></a>
+                            <?php endif; ?>
+                            <?php if (!empty($sub['file_path'])): ?>
+                                <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$sub['id'])) ?>"><?= e(t('download')) ?>: <?= e($sub['original_filename']) ?></a>
+                            <?php endif; ?>
                         </td>
                         <td class="text-xs text-muted"><?= e($sub['submitted_at']) ?></td>
                         <td>
-                            <a href="<?= e(app_url('asprak/grading.php?class_id=' . (int)$sub['class_id'] . '&module_id=' . (int)$sub['module_id'])) ?>" class="btn btn-primary btn-sm">Koreksi</a>
+                            <a href="<?= e(app_url('asprak/grading.php?class_id=' . (int)$sub['class_id'] . '&module_id=' . (int)$sub['module_id'])) ?>" class="btn btn-primary btn-sm"><?= e(l('Koreksi', 'Review')) ?></a>
                         </td>
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$pendingSubmissions): ?>
-                    <tr><td colspan="5" class="empty-state">Tidak ada laporan yang menunggu koreksi saat ini.</td></tr>
+                    <tr><td colspan="5" class="empty-state"><?= e(t('a_queue_empty')) ?></td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
