@@ -7,8 +7,10 @@ uploads/reports/*
 uploads/signatures/*
 uploads/selfies/*
 uploads/proofs/*
+uploads/assignments/*
 !uploads/modules/.gitkeep
 !uploads/reports/.gitkeep
 !uploads/signatures/.gitkeep
 !uploads/selfies/.gitkeep
 !uploads/proofs/.gitkeep
+!uploads/assignments/.gitkeep

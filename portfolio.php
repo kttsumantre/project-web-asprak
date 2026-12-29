@@ -69,7 +69,7 @@ $cvLines = [];
 if ($asprak) {
     $langs = decode_top_languages($asprak['github_top_languages'] ?? null);
     $scopeLabel = $scope === 'active' ? t('portfolio_scope_active') : t('portfolio_scope_all');
-    $cvLines[] = "PORTOFOLIO ASISTEN LABORATORIUM — SIMLAB ({$scopeLabel})";
+    $cvLines[] = "PORTOFOLIO ASISTEN LABORATORIUM — SIMLAB UP ({$scopeLabel})";
     $cvLines[] = "Nama: {$asprak['name']} ({$asprak['nim_nip']}) — {$asprak['department']}";
     if (!empty($asprak['github_username'])) {
         $cvLines[] = "GitHub: https://github.com/{$asprak['github_username']}" . ($langs ? ' | Top Languages: ' . implode(', ', $langs) : '');
@@ -140,7 +140,7 @@ render_header(
     <div class="card portfolio-hero-card">
         <div class="card-body">
             <div class="flex items-center justify-between flex-wrap gap-3 mb-4" style="border-bottom:1px solid var(--border);padding-bottom:14px;">
-                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB" style="height:36px;width:auto;">
+                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB UP" style="height:40px;width:auto;">
                 <span class="badge badge-info">
                     <?= $scope === 'active' ? e(t('portfolio_scope_active')) : e(t('portfolio_scope_all')) ?>
                 </span>

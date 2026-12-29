@@ -77,25 +77,33 @@ render_header(
         </div>
     </div>
     <div class="hero-welcome-actions">
-        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-accent">
+        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-primary">
             <?= render_svg_icon('camera') ?> <?= e(t('p_dash_btn_checkin')) ?>
         </a>
-        <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-outline"><?= e(t('p_dash_btn_upload')) ?></a>
+        <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="btn btn-outline">
+            <?= render_svg_icon('upload') ?> <?= e(t('p_dash_btn_upload')) ?>
+        </a>
     </div>
 </section>
 
 <div class="guide-banner" data-guide-key="praktikan_v1">
     <div class="guide-header">
-        <div>
-            <h3><?= e(t('p_guide_title')) ?></h3>
-            <p><?= e(t('p_guide_sub')) ?></p>
+        <div class="guide-header-left">
+            <span class="guide-header-icon" aria-hidden="true"><?= render_svg_icon('calendar') ?></span>
+            <div>
+                <h3><?= e(t('p_guide_title')) ?></h3>
+                <p><?= e(t('p_guide_sub')) ?></p>
+            </div>
         </div>
         <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('praktikan_v1')"><?= e(t('hide')) ?></button>
     </div>
     <div class="guide-steps">
         <div class="guide-step <?= $hasGithub ? 'done' : '' ?>">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?><?= $hasGithub ? ' &bull; ' . e(t('done')) : '' ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?><?= $hasGithub ? ' &bull; ' . e(t('done')) : '' ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('github') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('p_guide_1_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('p_guide_1_desc')) ?></div>
             </div>
@@ -103,7 +111,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('camera') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('p_guide_2_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('p_guide_2_desc')) ?></div>
             </div>
@@ -111,7 +122,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('upload') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('p_guide_3_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('p_guide_3_desc')) ?></div>
             </div>
@@ -119,7 +133,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('chart') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('p_guide_4_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('p_guide_4_desc')) ?></div>
             </div>
@@ -129,12 +146,14 @@ render_header(
 </div>
 
 <?php if ($openSessions): ?>
-<div class="card" style="border-color:var(--accent-border);background:var(--accent-soft);">
-    <div class="card-body flex items-center justify-between flex-wrap gap-3">
+<div class="action-banner">
+    <div class="action-banner-left">
+        <span class="action-banner-icon" aria-hidden="true"><?= render_svg_icon('calendar') ?></span>
         <div>
-            <strong style="color:var(--accent);"><?= e(t('p_open_session_title')) ?></strong>
-            <div class="text-sm" style="color:var(--ink-secondary);margin-top:2px;">
-                <?php foreach ($openSessions as $os): ?>
+            <div class="action-banner-title"><?= e(t('p_open_session_title')) ?></div>
+            <div class="action-banner-desc">
+                <?php foreach ($openSessions as $idx => $os): ?>
+                    <?= $idx > 0 ? ' &nbsp;|&nbsp; ' : '' ?>
                     <?= e($os['course_code']) ?> — <?= e($os['module_title'] ?: $os['session_date']) ?>
                     (<?= e(t('p_open_session_status')) ?>:
                     <strong><?= e(match ($os['my_val_status']) {
@@ -142,53 +161,77 @@ render_header(
                         'pending' => t('badge_att_pending'),
                         'rejected' => t('badge_att_rejected'),
                         default => t('att_not_checked'),
-                    }) ?></strong>) &nbsp;
+                    }) ?></strong>)
                 <?php endforeach; ?>
             </div>
         </div>
-        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-accent btn-sm"><?= e(t('p_open_session_btn')) ?> &rarr;</a>
     </div>
+    <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="btn btn-primary btn-sm"><?= e(t('p_open_session_btn')) ?> &rarr;</a>
 </div>
 <?php endif; ?>
 
 <div class="stats-grid">
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('p_kpi_classes')) ?></span>
-            <span class="stat-icon blue"><?= render_svg_icon('book') ?></span>
+    <div class="stat-card stat-accent-navy">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('book') ?></span>
+                    <span class="stat-label"><?= e(t('p_kpi_classes')) ?></span>
+                </span>
+                <span class="stat-icon blue"><?= render_svg_icon('file') ?></span>
+            </div>
+            <div class="stat-value"><?= count($myClasses) ?></div>
+            <div class="stat-sub"><?= e(t('p_kpi_classes_sub')) ?></div>
         </div>
-        <div class="stat-value"><?= count($myClasses) ?></div>
-        <div class="stat-sub"><?= e(t('p_kpi_classes_sub')) ?></div>
+        <a href="#my-classes-card" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
+    </div>
+    <div class="stat-card stat-accent-green">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('check') ?></span>
+                    <span class="stat-label"><?= e(t('p_kpi_attendance')) ?></span>
+                </span>
+                <span class="stat-icon green"><?= render_svg_icon('check') ?></span>
+            </div>
+            <div class="stat-value"><?= $attendancePct ?>%</div>
+            <div class="stat-sub">
+                <?= e(t('p_kpi_attendance_sub', ['hadir' => $totalHadir, 'total' => $totalSessions])) ?><?= $totalPendingAtt > 0 ? ' (' . e(t('p_kpi_pending_att', ['n' => $totalPendingAtt])) . ')' : '' ?>
+            </div>
+        </div>
+        <a href="<?= e(app_url('praktikan/attendance.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
+    </div>
+    <div class="stat-card stat-accent-amber">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('file') ?></span>
+                    <span class="stat-label"><?= e(t('p_kpi_reports')) ?></span>
+                </span>
+                <span class="stat-icon amber"><?= render_svg_icon('upload') ?></span>
+            </div>
+            <div class="stat-value"><?= $submittedModules ?> / <?= $totalModules ?></div>
+            <div class="stat-sub"><?= e(t('p_kpi_reports_sub')) ?></div>
+        </div>
+        <a href="<?= e(app_url('praktikan/submissions.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
     </div>
     <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('p_kpi_attendance')) ?></span>
-            <span class="stat-icon green"><?= render_svg_icon('check') ?></span>
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('award') ?></span>
+                    <span class="stat-label"><?= e(t('p_kpi_grades')) ?></span>
+                </span>
+                <span class="stat-icon teal"><?= render_svg_icon('award') ?></span>
+            </div>
+            <div class="stat-value"><?= $approvedGrades ?></div>
+            <div class="stat-sub"><?= e(t('p_kpi_grades_sub')) ?></div>
         </div>
-        <div class="stat-value"><?= $attendancePct ?>%</div>
-        <div class="stat-sub">
-            <?= e(t('p_kpi_attendance_sub', ['hadir' => $totalHadir, 'total' => $totalSessions])) ?><?= $totalPendingAtt > 0 ? ' (' . e(t('p_kpi_pending_att', ['n' => $totalPendingAtt])) . ')' : '' ?>
-        </div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('p_kpi_reports')) ?></span>
-            <span class="stat-icon amber"><?= render_svg_icon('upload') ?></span>
-        </div>
-        <div class="stat-value"><?= $submittedModules ?> / <?= $totalModules ?></div>
-        <div class="stat-sub"><?= e(t('p_kpi_reports_sub')) ?></div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('p_kpi_grades')) ?></span>
-            <span class="stat-icon teal"><?= render_svg_icon('award') ?></span>
-        </div>
-        <div class="stat-value"><?= $approvedGrades ?></div>
-        <div class="stat-sub"><?= e(t('p_kpi_grades_sub')) ?></div>
+        <a href="<?= e(app_url('praktikan/grades.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
     </div>
 </div>
 
-<div class="card">
+<div class="card" id="my-classes-card">
     <div class="card-header">
         <div>
             <h3><?= e(t('p_my_classes_title')) ?></h3>

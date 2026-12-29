@@ -36,16 +36,55 @@ foreach ($classes as $cl) {
 
 $modules = [];
 $selectedModuleId = 0;
+$assignments = [];
+$selectedAssignmentId = 0;
 if ($selectedClass) {
     $stmtMod = $pdo->prepare('SELECT * FROM modules WHERE class_id = ? ORDER BY meeting_no ASC, id ASC');
     $stmtMod->execute([$selectedClassId]);
     $modules = $stmtMod->fetchAll();
     $selectedModuleId = (int)($_GET['module_id'] ?? ($modules[0]['id'] ?? 0));
+
+    $stmtAsg = $pdo->prepare('SELECT * FROM assignments WHERE class_id = ? ORDER BY id DESC');
+    $stmtAsg->execute([$selectedClassId]);
+    $assignments = $stmtAsg->fetchAll();
+    $selectedAssignmentId = (int)($_GET['assignment_id'] ?? ($assignments[0]['id'] ?? 0));
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
     verify_csrf();
     $action = $_POST['action'] ?? '';
+
+    if ($action === 'grade_assignment_submission') {
+        $asgSubId = (int)($_POST['asg_submission_id'] ?? 0);
+        $score = $_POST['score'] !== '' ? max(0, min(100, (float)$_POST['score'])) : null;
+        $feedback = trim((string)($_POST['asprak_feedback'] ?? ''));
+        $status = in_array($_POST['status'] ?? '', ['graded', 'revision'], true) ? (string)$_POST['status'] : 'graded';
+
+        $chk = $pdo->prepare(
+            'SELECT s.id, s.praktikan_id, a.id AS assignment_id, a.class_id
+             FROM assignment_submissions s
+             INNER JOIN assignments a ON a.id = s.assignment_id
+             WHERE s.id = ? AND a.class_id = ?'
+        );
+        $chk->execute([$asgSubId, $selectedClassId]);
+        $asgSubRow = $chk->fetch();
+        if ($asgSubRow) {
+            $lockChk = $pdo->prepare('SELECT validation_status FROM enrollments WHERE class_id = ? AND praktikan_id = ?');
+            $lockChk->execute([$selectedClassId, (int)$asgSubRow['praktikan_id']]);
+            if ($lockChk->fetchColumn() === 'approved') {
+                set_flash('error', l('Nilai akhir mahasiswa ini sudah dikunci oleh Dosen.', 'Final grades for this student are locked by the Lecturer.'));
+            } else {
+                $pdo->prepare(
+                    'UPDATE assignment_submissions
+                     SET score = ?, asprak_feedback = ?, status = ?, graded_by = ?, graded_at = datetime("now", "localtime")
+                     WHERE id = ?'
+                )->execute([$score, $feedback, $status, $asprakId, $asgSubId]);
+                recalculate_enrollment_grade($pdo, $selectedClassId, (int)$asgSubRow['praktikan_id']);
+                set_flash('success', l('Nilai & feedback tugas berhasil disimpan.', 'Assignment score & feedback saved.'));
+            }
+            redirect('asprak/grading.php?class_id=' . $selectedClassId . '&assignment_id=' . (int)$asgSubRow['assignment_id'] . '&module_id=' . $selectedModuleId);
+        }
+    }
 
     if ($action === 'grade_submission') {
         $submissionId = (int)($_POST['submission_id'] ?? 0);
@@ -121,8 +160,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
 }
 
 $submissions = [];
+$assignmentSubmissions = [];
 $enrollments = [];
 if ($selectedClass) {
+    if ($selectedAssignmentId > 0) {
+        $stmtAsgSub = $pdo->prepare(
+            'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
+                    s.id AS asg_sub_id, s.submission_type, s.file_path, s.original_filename,
+                    s.repo_url, s.repo_full_name, s.repo_last_commit_at, s.repo_commit_count, s.repo_submission_status,
+                    s.student_note, s.is_late, s.submitted_at, s.score, s.asprak_feedback, s.status
+             FROM enrollments e
+             INNER JOIN users u ON u.id = e.praktikan_id
+             LEFT JOIN assignment_submissions s ON s.assignment_id = ? AND s.praktikan_id = u.id
+             WHERE e.class_id = ?
+             ORDER BY u.nim_nip ASC'
+        );
+        $stmtAsgSub->execute([$selectedAssignmentId, $selectedClassId]);
+        $assignmentSubmissions = $stmtAsgSub->fetchAll();
+    }
     if ($selectedModuleId > 0) {
         $stmtSub = $pdo->prepare(
             'SELECT u.id AS praktikan_id, u.nim_nip, u.name AS student_name, u.github_username, u.github_avatar_url,
@@ -169,6 +224,17 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
                 <?php endforeach; ?>
             </select>
 
+            <?php if ($assignments): ?>
+                <label style="margin:0;"><?= e(l('Tugas Classroom', 'Classroom Task')) ?>:</label>
+                <select name="assignment_id" onchange="this.form.submit()" style="max-width:300px;">
+                    <?php foreach ($assignments as $asg): ?>
+                        <option value="<?= (int)$asg['id'] ?>" <?= (int)$asg['id'] === $selectedAssignmentId ? 'selected' : '' ?>>
+                            <?= e($asg['title']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
+
             <?php if ($modules): ?>
                 <label style="margin:0;"><?= e(t('select_module')) ?>:</label>
                 <select name="module_id" onchange="this.form.submit()" style="max-width:340px;">
@@ -184,6 +250,102 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
 </div>
 
 <?php if ($selectedClass): ?>
+<?php if ($assignments): ?>
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Koreksi Tugas Classroom (Multi-Opsi)', 'Classroom Assignment Grading')) ?></h3>
+            <p><?= e(l('Periksa berkas laporan dan/atau link repository GitHub praktikan, lalu berikan skor & feedback.', 'Review submitted files and/or GitHub repositories, then enter scores & feedback.')) ?></p>
+        </div>
+        <a href="<?= e(app_url('asprak/classroom.php?class_id=' . $selectedClassId . '&tab=assignments')) ?>" class="btn btn-outline btn-sm"><?= e(l('Kelola Soal Tugas', 'Manage Assignments')) ?></a>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th><?= e(t('col_student')) ?></th>
+                    <th><?= e(l('Hasil Pengumpulan (File / GitHub)', 'Submission (File / GitHub)')) ?></th>
+                    <th><?= e(t('status')) ?></th>
+                    <th><?= e(l('Nilai & Feedback Asprak', 'Score & Assistant Feedback')) ?></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($assignmentSubmissions as $as): ?>
+                    <tr>
+                        <td>
+                            <div class="user-inline">
+                                <?= render_avatar(['name' => $as['student_name'], 'github_username' => $as['github_username'], 'github_avatar_url' => $as['github_avatar_url']], 'avatar-sm') ?>
+                                <div>
+                                    <div class="font-bold"><?= e($as['student_name']) ?></div>
+                                    <div class="text-xs text-muted mono"><?= e($as['nim_nip']) ?></div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <?php if (!empty($as['asg_sub_id'])): ?>
+                                <?php if (!empty($as['repo_url'])): ?>
+                                    <div class="mb-2">
+                                        <a href="<?= e($as['repo_url']) ?>" target="_blank" rel="noopener" class="github-badge-link">
+                                            <?= render_svg_icon('github') ?>
+                                            <span><?= e($as['repo_full_name'] ?: $as['repo_url']) ?></span>
+                                        </a>
+                                        <?= repo_status_badge($as['repo_submission_status'] ?? null) ?>
+                                        <div class="text-xs text-muted mono mt-1"><?= (int)($as['repo_commit_count'] ?? 0) ?> commits &bull; <?= e($as['repo_last_commit_at'] ?: '-') ?></div>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if (!empty($as['file_path'])): ?>
+                                    <a href="<?= e(app_url('download.php?type=assignment_submission&id=' . (int)$as['asg_sub_id'])) ?>" class="btn btn-outline btn-sm">
+                                        &#8681; <?= e($as['original_filename']) ?>
+                                    </a>
+                                <?php endif; ?>
+                                <div class="text-xs text-muted mt-1">
+                                    <?= e($as['submitted_at']) ?>
+                                    <?= (int)$as['is_late'] === 1 ? ' <span class="badge badge-danger">' . e(t('repo_late')) . '</span>' : '' ?>
+                                </div>
+                                <?php if (!empty($as['student_note'])): ?>
+                                    <div class="text-xs">"<?= e($as['student_note']) ?>"</div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <span class="badge badge-neutral"><?= e(t('sub_not_submitted')) ?></span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if (!empty($as['asg_sub_id'])): ?>
+                                <?= submission_badge((string)($as['status'] === 'late' ? 'submitted' : $as['status'])) ?>
+                                <?php if ((int)$as['is_late'] === 1): ?>
+                                    <div class="mt-1"><span class="badge badge-danger"><?= e(t('repo_late')) ?></span></div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <span class="text-xs text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <?php if (!empty($as['asg_sub_id'])): ?>
+                                <form method="POST" style="min-width:260px;">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="grade_assignment_submission">
+                                    <input type="hidden" name="asg_submission_id" value="<?= (int)$as['asg_sub_id'] ?>">
+                                    <div class="flex gap-2 mb-2">
+                                        <input type="number" step="0.5" min="0" max="100" name="score" value="<?= e($as['score'] !== null ? (string)$as['score'] : '') ?>" placeholder="Skor 0-100" style="width:110px;padding:6px 8px;">
+                                        <input type="text" name="asprak_feedback" value="<?= e($as['asprak_feedback'] ?? '') ?>" placeholder="Feedback..." style="flex:1;padding:6px 8px;font-size:12.5px;">
+                                    </div>
+                                    <div class="flex gap-2">
+                                        <button type="submit" name="status" value="graded" class="btn btn-primary btn-sm"><?= e(t('save')) ?></button>
+                                        <button type="submit" name="status" value="revision" class="btn btn-warning btn-sm"><?= e(l('Minta Revisi', 'Request Revision')) ?></button>
+                                    </div>
+                                </form>
+                            <?php else: ?>
+                                <span class="text-xs text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+<?php endif; ?>
+
 <div class="card">
     <div class="card-header">
         <div>

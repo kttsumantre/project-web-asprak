@@ -11,6 +11,17 @@ if ($user = current_user()) {
 
 $pdo = get_db();
 
+$activeSemesterName = '';
+try {
+    $semStmt = $pdo->query('SELECT name FROM semesters WHERE is_active = 1 ORDER BY id DESC LIMIT 1');
+    $semRow = $semStmt ? $semStmt->fetch() : false;
+    if ($semRow && !empty($semRow['name'])) {
+        $activeSemesterName = (string)$semRow['name'];
+    }
+} catch (Throwable $e) {
+    $activeSemesterName = '';
+}
+
 $error = null;
 $identifier = '';
 
@@ -47,138 +58,300 @@ $oauthReady = github_oauth_configured();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#0a2a66">
-    <title><?= e(t('login_title')) ?> — SIMLAB</title>
+    <meta name="theme-color" content="#08275b">
+    <title><?= e(t('login_title')) ?> — SIMLAB UP</title>
     <link rel="icon" type="image/png" href="<?= e(app_url('assets/img/simlab-icon.png')) ?>">
     <link rel="stylesheet" href="<?= e(app_url('assets/css/app.css')) ?>">
 </head>
-<body>
+<body class="auth-body">
 <div class="auth-page">
-    <section class="auth-editorial">
-        <div class="flex items-center justify-between gap-2">
-            <div class="brand-logo-link">
-                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB — <?= e(t('app_subtitle')) ?>" class="brand-logo-login">
+
+    <!-- LEFT PANEL: Campus Building + Deep Navy Overlay + Geometric Curves + Prominent Borderless SIMLAB UP Logo -->
+    <section class="auth-showcase" aria-label="SIMLAB UP Universitas Pancasila">
+        <div class="auth-showcase-photo" aria-hidden="true"></div>
+        <div class="auth-showcase-scrim" aria-hidden="true"></div>
+        <div class="auth-showcase-dots" aria-hidden="true"></div>
+
+        <!-- Top-Left Sweeping Blue & Gold Curves -->
+        <svg class="auth-showcase-ribbon-top" viewBox="0 0 380 220" fill="none" aria-hidden="true">
+            <path d="M-20 195 C45 105, 130 48, 290 -10 L375 -10 C205 55, 90 120, -20 220 Z" fill="#1266c5" opacity="0.72"/>
+            <path d="M-20 140 C40 68, 110 25, 225 -10 L275 -10 C145 35, 65 88, -20 175 Z" fill="#f5b51b"/>
+        </svg>
+
+        <!-- Bottom Sweeping Blue & Gold Curves -->
+        <svg class="auth-showcase-ribbon-bottom" viewBox="0 0 760 220" preserveAspectRatio="none" fill="none" aria-hidden="true">
+            <path d="M180 220 C355 180, 520 128, 760 0 L760 220 Z" fill="#1266c5" opacity="0.48"/>
+            <path d="M270 220 C425 180, 575 128, 760 26 L760 76 C590 150, 450 190, 325 220 Z" fill="#f5b51b"/>
+        </svg>
+
+        <!-- Seamless Organic Wave Separator Blending Into Right Surface -->
+        <svg class="auth-showcase-curve" viewBox="0 0 150 900" preserveAspectRatio="none" fill="none" aria-hidden="true">
+            <path d="M150 0 L150 900 L42 900 C-18 650, -14 250, 48 0 Z" fill="#eaf2ff" opacity="0.55"/>
+            <path d="M150 0 L150 900 L72 900 C8 650, 12 250, 76 0 Z" fill="#f4f7fc"/>
+        </svg>
+
+        <div class="auth-showcase-inner">
+            <!-- Top Logo (Prominent & Zero Background) + Active Semester -->
+            <header class="auth-showcase-top">
+                <img src="<?= e(app_url('assets/img/simlab-logo-light.png')) ?>" alt="SIMLAB UP — <?= e(t('app_subtitle')) ?>" class="brand-logo-login">
+                <?php if ($activeSemesterName !== ''): ?>
+                    <div class="auth-semester-pill">
+                        <span class="auth-live-dot" aria-hidden="true"></span>
+                        <span><?= e($activeSemesterName) ?></span>
+                    </div>
+                <?php endif; ?>
+            </header>
+
+            <!-- Main Headline & 4 Feature Icon Cards -->
+            <div class="auth-showcase-main">
+                <h1 class="auth-headline">
+                    <?= e(t('login_hero_title_1')) ?><br>
+                    <?= e(t('login_hero_title_2')) ?> <span class="auth-headline-gold"><?= e(t('login_hero_title_gold')) ?></span>
+                </h1>
+                <p class="auth-lead"><?= e(t('login_hero_desc')) ?></p>
+
+                <div class="auth-feature-tiles">
+                    <div class="auth-feature-tile">
+                        <div class="auth-tile-icon" aria-hidden="true">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
+                        </div>
+                        <span><?= e(t('login_tile_1')) ?></span>
+                    </div>
+
+                    <div class="auth-feature-tile">
+                        <div class="auth-tile-icon" aria-hidden="true">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+                        </div>
+                        <span><?= e(t('login_tile_2')) ?></span>
+                    </div>
+
+                    <div class="auth-feature-tile">
+                        <div class="auth-tile-icon" aria-hidden="true">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+                        </div>
+                        <span><?= e(t('login_tile_3')) ?></span>
+                    </div>
+
+                    <div class="auth-feature-tile">
+                        <div class="auth-tile-icon" aria-hidden="true">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                        </div>
+                        <span><?= e(t('login_tile_4')) ?></span>
+                    </div>
+                </div>
             </div>
-        </div>
 
-        <div class="auth-copy">
-            <span class="auth-kicker"><?= e(t('tagline')) ?></span>
-            <h1><?= e(t('login_hero_title')) ?></h1>
-            <p><?= e(t('login_hero_desc')) ?></p>
-
-            <div class="feature-list">
-                <div class="feature-item">
-                    <span class="feature-num">1</span>
-                    <div>
-                        <strong><?= e(t('login_feat1_title')) ?></strong>
-                        <span><?= e(t('login_feat1_desc')) ?></span>
-                    </div>
+            <!-- Bottom Universitas Pancasila Identity -->
+            <footer class="auth-showcase-foot">
+                <div class="auth-uni-sign">
+                    <span class="auth-uni-name"><?= e(t('app_university')) ?></span>
+                    <span class="auth-uni-motto"><?= e(t('app_motto')) ?></span>
+                    <svg class="auth-uni-swoosh" viewBox="0 0 220 14" fill="none" aria-hidden="true">
+                        <path d="M2 10 C68 3, 145 2, 218 7" stroke="#f5b51b" stroke-width="3" stroke-linecap="round"/>
+                    </svg>
                 </div>
-                <div class="feature-item">
-                    <span class="feature-num">2</span>
-                    <div>
-                        <strong><?= e(t('login_feat2_title')) ?></strong>
-                        <span><?= e(t('login_feat2_desc')) ?></span>
-                    </div>
-                </div>
-                <div class="feature-item">
-                    <span class="feature-num">3</span>
-                    <div>
-                        <strong><?= e(t('login_feat3_title')) ?></strong>
-                        <span><?= e(t('login_feat3_desc')) ?></span>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="text-xs text-muted">
-            SIMLAB &bull; <?= e(t('app_subtitle')) ?> &bull; <?= date('Y') ?>
+            </footer>
         </div>
     </section>
 
+    <!-- RIGHT PANEL: Light Blue Surface + White Login Card + 4 Quick Demo Accounts -->
     <section class="auth-form-side">
-        <div class="auth-box">
-            <div class="flex items-center justify-between mb-4">
-                <div class="auth-mobile-brand brand-logo-link" style="margin-bottom:0;">
-                    <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB" class="brand-logo-mobile">
-                </div>
-                <div style="margin-left:auto;">
-                    <?= render_lang_switcher() ?>
-                </div>
+        <svg class="auth-right-corner" viewBox="0 0 280 160" fill="none" aria-hidden="true">
+            <path d="M280 160 L280 0 C225 78, 130 128, 0 160 Z" fill="#08275b"/>
+            <path d="M280 65 C225 108, 150 138, 55 160 L125 160 C205 138, 248 112, 280 86 Z" fill="#f5b51b"/>
+        </svg>
+
+        <div class="auth-card">
+            <!-- Mobile Brand Banner (visible <= 1120px) — Zero box behind logo -->
+            <div class="auth-mobile-banner">
+                <img src="<?= e(app_url('assets/img/simlab-logo-light.png')) ?>" alt="SIMLAB UP" class="brand-logo-mobile">
+                <?php if ($activeSemesterName !== ''): ?>
+                    <span class="auth-mobile-semester"><?= e($activeSemesterName) ?></span>
+                <?php endif; ?>
             </div>
 
-            <h2><?= e(t('login_title')) ?></h2>
-            <p class="subtitle"><?= e(t('login_subtitle')) ?></p>
+            <!-- Language Switcher Top Right (Floated neatly so zero vertical bloat) -->
+            <div class="auth-card-topbar">
+                <?= render_lang_switcher() ?>
+            </div>
+
+            <!-- Official SIMLAB UP Logo inside Login Card (Zero Background) -->
+            <div class="auth-card-logo">
+                <img src="<?= e(app_url('assets/img/simlab-logo.png')) ?>" alt="SIMLAB UP — <?= e(t('app_subtitle')) ?>" class="brand-logo-card">
+            </div>
+
+            <div class="auth-card-header">
+                <h2><?= e(t('login_welcome_heading')) ?></h2>
+                <p class="subtitle"><?= e(t('login_subtitle')) ?></p>
+            </div>
 
             <?php if ($flash): ?>
-                <div class="alert alert-<?= e($flash['type']) ?>"><?= e($flash['message']) ?></div>
+                <div class="alert alert-<?= e($flash['type']) ?> auth-alert">
+                    <span><?= e($flash['message']) ?></span>
+                </div>
             <?php endif; ?>
 
             <?php if ($error): ?>
-                <div class="alert alert-error"><?= e($error) ?></div>
+                <div class="alert alert-error auth-alert">
+                    <span><?= e($error) ?></span>
+                </div>
             <?php endif; ?>
 
-            <form method="POST" action="">
+            <form method="POST" action="" class="auth-form">
                 <?= csrf_field() ?>
+
                 <div class="form-group">
                     <label for="identifier"><?= e(t('login_identifier')) ?></label>
-                    <input type="text" id="identifier" name="identifier" value="<?= e($identifier) ?>" placeholder="<?= e(t('login_identifier_placeholder')) ?>" required autofocus>
+                    <div class="input-icon-wrap">
+                        <span class="input-leading-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                        </span>
+                        <input
+                            type="text"
+                            id="identifier"
+                            name="identifier"
+                            value="<?= e($identifier) ?>"
+                            placeholder="<?= e(t('login_identifier_placeholder')) ?>"
+                            autocomplete="username"
+                            required
+                            autofocus
+                        >
+                    </div>
                 </div>
 
                 <div class="form-group">
                     <label for="password"><?= e(t('login_password')) ?></label>
-                    <input type="password" id="password" name="password" placeholder="<?= e(t('login_password_placeholder')) ?>" required>
+                    <div class="input-icon-wrap">
+                        <span class="input-leading-icon" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        </span>
+                        <input
+                            type="password"
+                            id="password"
+                            name="password"
+                            placeholder="<?= e(t('login_password_placeholder')) ?>"
+                            autocomplete="current-password"
+                            required
+                        >
+                        <button
+                            type="button"
+                            class="password-toggle-btn"
+                            id="togglePasswordBtn"
+                            aria-label="<?= e(t('login_show_password')) ?>"
+                            data-label-show="<?= e(t('login_show_password')) ?>"
+                            data-label-hide="<?= e(t('login_hide_password')) ?>"
+                        >
+                            <svg class="icon-eye-open" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="icon-eye-closed" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                        </button>
+                    </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary btn-block btn-lg"><?= e(t('login_submit')) ?></button>
+                <button type="submit" class="btn btn-primary btn-block btn-lg auth-submit-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+                    <span><?= e(t('login_submit')) ?></span>
+                </button>
             </form>
 
             <div class="auth-divider"><span><?= e(t('login_or')) ?></span></div>
 
-            <a href="<?= e(app_url('auth_github.php')) ?>" class="btn btn-github btn-block btn-lg">
+            <a href="<?= e(app_url('auth_github.php')) ?>" class="btn btn-github btn-block btn-lg auth-github-btn">
                 <?= render_svg_icon('github') ?>
                 <span><?= e(t('login_github_btn')) ?></span>
             </a>
-            <div class="field-hint" style="text-align:center;">
+            <div class="field-hint auth-github-hint">
                 <?= e(t('login_github_hint')) ?>
                 <?php if (!$oauthReady): ?>
                     <span class="text-xs" style="display:block;color:var(--warning);margin-top:2px;"><?= e(t('login_oauth_unconfigured_hint')) ?></span>
                 <?php endif; ?>
             </div>
 
+            <!-- WAJIB: 4 Quick Demo Accounts (Credential & Fungsi Dipertahankan 100%) -->
             <div class="demo-section">
                 <div class="demo-section-label">
-                    <span><?= e(t('login_demo_label')) ?></span>
-                    <span class="mono text-xs">pass: 123456</span>
+                    <span id="demoLabelText" data-default="<?= e(t('login_demo_label')) ?>" data-filled="<?= e(t('login_demo_filled')) ?>"><?= e(t('login_demo_label')) ?></span>
+                    <span class="demo-pass-pill mono">pass: 123456</span>
                 </div>
                 <div class="demo-grid">
-                    <button type="button" class="demo-card-btn" onclick="fillDemo('admin@lab.ac.id')">
-                        <strong><?= e(t('role_admin')) ?></strong>
+                    <button type="button" class="demo-card-btn" data-demo-role="admin" onclick="fillDemo('admin@lab.ac.id', this)">
+                        <span class="demo-role-head">
+                            <span class="demo-role-dot dot-admin"></span>
+                            <strong><?= e(t('role_admin')) ?></strong>
+                        </span>
                         <small>admin@lab.ac.id</small>
                     </button>
-                    <button type="button" class="demo-card-btn" onclick="fillDemo('dosen@lab.ac.id')">
-                        <strong><?= e(t('role_dosen')) ?></strong>
+                    <button type="button" class="demo-card-btn" data-demo-role="dosen" onclick="fillDemo('dosen@lab.ac.id', this)">
+                        <span class="demo-role-head">
+                            <span class="demo-role-dot dot-dosen"></span>
+                            <strong><?= e(t('role_dosen')) ?></strong>
+                        </span>
                         <small>dosen@lab.ac.id</small>
                     </button>
-                    <button type="button" class="demo-card-btn" onclick="fillDemo('asprak@lab.ac.id')">
-                        <strong><?= e(t('role_asprak')) ?></strong>
+                    <button type="button" class="demo-card-btn" data-demo-role="asprak" onclick="fillDemo('asprak@lab.ac.id', this)">
+                        <span class="demo-role-head">
+                            <span class="demo-role-dot dot-asprak"></span>
+                            <strong><?= e(t('role_asprak')) ?></strong>
+                        </span>
                         <small>asprak@lab.ac.id</small>
                     </button>
-                    <button type="button" class="demo-card-btn" onclick="fillDemo('praktikan@lab.ac.id')">
-                        <strong><?= e(t('role_praktikan')) ?> (Andi)</strong>
+                    <button type="button" class="demo-card-btn" data-demo-role="praktikan" onclick="fillDemo('praktikan@lab.ac.id', this)">
+                        <span class="demo-role-head">
+                            <span class="demo-role-dot dot-praktikan"></span>
+                            <strong><?= e(t('role_praktikan')) ?></strong>
+                        </span>
                         <small>praktikan@lab.ac.id</small>
                     </button>
                 </div>
+            </div>
+
+            <div class="auth-card-footer">
+                &copy; <?= date('Y') ?> SIMLAB UP. <?= e(t('app_university')) ?>
             </div>
         </div>
     </section>
 </div>
 
 <script>
-function fillDemo(email) {
-    document.getElementById('identifier').value = email;
-    document.getElementById('password').value = '123456';
-    document.getElementById('identifier').focus();
+(function () {
+    var toggleBtn = document.getElementById('togglePasswordBtn');
+    var pwInput = document.getElementById('password');
+    if (toggleBtn && pwInput) {
+        toggleBtn.addEventListener('click', function () {
+            var isHidden = pwInput.type === 'password';
+            pwInput.type = isHidden ? 'text' : 'password';
+            var openIcon = toggleBtn.querySelector('.icon-eye-open');
+            var closedIcon = toggleBtn.querySelector('.icon-eye-closed');
+            if (openIcon) openIcon.style.display = isHidden ? 'none' : '';
+            if (closedIcon) closedIcon.style.display = isHidden ? '' : 'none';
+            toggleBtn.setAttribute('aria-label', isHidden ? toggleBtn.dataset.labelHide : toggleBtn.dataset.labelShow);
+            pwInput.focus();
+        });
+    }
+})();
+
+function fillDemo(email, btn) {
+    var idEl = document.getElementById('identifier');
+    var pwEl = document.getElementById('password');
+    idEl.value = email;
+    pwEl.value = '123456';
+
+    document.querySelectorAll('.demo-card-btn').forEach(function (el) {
+        el.classList.remove('selected');
+    });
+    if (btn) btn.classList.add('selected');
+
+    idEl.classList.remove('input-pulse');
+    pwEl.classList.remove('input-pulse');
+    void idEl.offsetWidth;
+    idEl.classList.add('input-pulse');
+    pwEl.classList.add('input-pulse');
+
+    var lbl = document.getElementById('demoLabelText');
+    if (lbl && lbl.dataset.filled) {
+        lbl.textContent = lbl.dataset.filled;
+        lbl.classList.add('is-filled');
+    }
+    idEl.focus();
 }
 </script>
 </body>

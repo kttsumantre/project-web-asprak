@@ -197,3 +197,51 @@ CREATE TABLE submissions (
     CONSTRAINT fk_sub_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
     CONSTRAINT fk_sub_grader FOREIGN KEY (graded_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE assignments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT NOT NULL,
+    session_id INT DEFAULT NULL,
+    module_id INT DEFAULT NULL,
+    title VARCHAR(200) NOT NULL,
+    description TEXT,
+    attachment_path VARCHAR(255) DEFAULT NULL,
+    attachment_name VARCHAR(255) DEFAULT NULL,
+    attachment_link VARCHAR(255) DEFAULT NULL,
+    deadline VARCHAR(40) DEFAULT NULL,
+    allowed_submission_type ENUM('both', 'file', 'github') NOT NULL DEFAULT 'both',
+    allow_late_submission TINYINT(1) NOT NULL DEFAULT 1,
+    created_by INT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_asg_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+    CONSTRAINT fk_asg_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
+    CONSTRAINT fk_asg_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE SET NULL,
+    CONSTRAINT fk_asg_creator FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE assignment_submissions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    assignment_id INT NOT NULL,
+    praktikan_id INT NOT NULL,
+    submission_type ENUM('file', 'github', 'both') NOT NULL DEFAULT 'file',
+    file_path VARCHAR(255) DEFAULT NULL,
+    original_filename VARCHAR(255) DEFAULT NULL,
+    repo_url VARCHAR(255) DEFAULT NULL,
+    repo_full_name VARCHAR(160) DEFAULT NULL,
+    repo_last_commit_at VARCHAR(40) DEFAULT NULL,
+    repo_commit_count INT DEFAULT NULL,
+    repo_submission_status ENUM('on_time', 'late', 'no_deadline') DEFAULT NULL,
+    student_note TEXT,
+    is_late TINYINT(1) NOT NULL DEFAULT 0,
+    submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    score DECIMAL(5,2) DEFAULT NULL,
+    asprak_feedback TEXT,
+    status ENUM('submitted', 'late', 'graded', 'revision') NOT NULL DEFAULT 'submitted',
+    graded_by INT DEFAULT NULL,
+    graded_at DATETIME DEFAULT NULL,
+    UNIQUE KEY uq_asg_sub (assignment_id, praktikan_id),
+    CONSTRAINT fk_asgsub_asg FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
+    CONSTRAINT fk_asgsub_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_asgsub_grader FOREIGN KEY (graded_by) REFERENCES users(id)
+) ENGINE=InnoDB;

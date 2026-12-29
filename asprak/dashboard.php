@@ -69,7 +69,7 @@ render_header(
         </div>
     </div>
     <div class="hero-welcome-actions">
-        <a href="<?= e(app_url('asprak/sessions.php')) ?>" class="btn btn-accent">
+        <a href="<?= e(app_url('asprak/sessions.php')) ?>" class="btn btn-primary">
             <?= render_svg_icon('check') ?> <?= e(t('a_dash_btn_validate')) ?> <?= $pendingAttTotal > 0 ? '(' . $pendingAttTotal . ')' : '' ?>
         </a>
         <a href="<?= e(app_url('asprak/grading.php')) ?>" class="btn btn-outline"><?= e(t('a_dash_btn_grade')) ?></a>
@@ -78,9 +78,12 @@ render_header(
 
 <div class="guide-banner" data-guide-key="asprak_v1">
     <div class="guide-header">
-        <div>
-            <h3><?= e(t('a_guide_title')) ?></h3>
-            <p><?= e(t('a_guide_sub')) ?></p>
+        <div class="guide-header-left">
+            <span class="guide-header-icon" aria-hidden="true"><?= render_svg_icon('calendar') ?></span>
+            <div>
+                <h3><?= e(t('a_guide_title')) ?></h3>
+                <p><?= e(t('a_guide_sub')) ?></p>
+            </div>
         </div>
         <button type="button" class="btn btn-outline btn-sm" onclick="dismissGuide('asprak_v1')"><?= e(t('hide')) ?></button>
     </div>
@@ -89,6 +92,7 @@ render_header(
             <div>
                 <div class="guide-step-top">
                     <span class="guide-step-num"><?= e(t('step_n', ['n' => 1])) ?><?= $hasGithub ? ' &bull; ' . e(t('done')) : '' ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('github') ?></span>
                 </div>
                 <div class="guide-step-title"><?= e(t('a_guide_1_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('a_guide_1_desc')) ?></div>
@@ -97,7 +101,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 2])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('calendar') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('a_guide_2_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('a_guide_2_desc')) ?></div>
             </div>
@@ -105,7 +112,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 3])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('check') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('a_guide_3_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('a_guide_3_desc')) ?></div>
             </div>
@@ -113,7 +123,10 @@ render_header(
         </div>
         <div class="guide-step">
             <div>
-                <div class="guide-step-top"><span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span></div>
+                <div class="guide-step-top">
+                    <span class="guide-step-num"><?= e(t('step_n', ['n' => 4])) ?></span>
+                    <span class="guide-step-icon" aria-hidden="true"><?= render_svg_icon('edit') ?></span>
+                </div>
                 <div class="guide-step-title"><?= e(t('a_guide_4_title')) ?></div>
                 <div class="guide-step-desc"><?= e(t('a_guide_4_desc')) ?></div>
             </div>
@@ -122,38 +135,77 @@ render_header(
     </div>
 </div>
 
+<?php if ($pendingAttTotal > 0 || $ungradedTotal > 0): ?>
+<div class="action-banner">
+    <div class="action-banner-left">
+        <span class="action-banner-icon" aria-hidden="true"><?= render_svg_icon('bell') ?></span>
+        <div>
+            <div class="action-banner-title"><?= e(l('Antrean Validasi & Koreksi Asprak', 'Pending Validation & Grading Queue')) ?></div>
+            <div class="action-banner-desc">
+                <?= e(t('a_dash_hero_meta', ['classes' => count($classes), 'pending_att' => $pendingAttTotal, 'ungraded' => $ungradedTotal])) ?>
+            </div>
+        </div>
+    </div>
+    <a href="<?= e(app_url($pendingAttTotal > 0 ? 'asprak/sessions.php' : 'asprak/grading.php')) ?>" class="btn btn-primary btn-sm"><?= e($pendingAttTotal > 0 ? t('a_dash_btn_validate') : t('a_dash_btn_grade')) ?> &rarr;</a>
+</div>
+<?php endif; ?>
+
 <div class="stats-grid">
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('a_kpi_classes')) ?></span>
-            <span class="stat-icon teal"><?= render_svg_icon('book') ?></span>
+    <div class="stat-card stat-accent-navy">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('book') ?></span>
+                    <span class="stat-label"><?= e(t('a_kpi_classes')) ?></span>
+                </span>
+                <span class="stat-icon teal"><?= render_svg_icon('book') ?></span>
+            </div>
+            <div class="stat-value"><?= count($classes) ?></div>
+            <div class="stat-sub"><?= e(t('a_kpi_classes_sub')) ?></div>
         </div>
-        <div class="stat-value"><?= count($classes) ?></div>
-        <div class="stat-sub"><?= e(t('a_kpi_classes_sub')) ?></div>
+        <a href="<?= e(app_url('asprak/classroom.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
+    </div>
+    <div class="stat-card stat-accent-amber">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('check') ?></span>
+                    <span class="stat-label"><?= e(t('a_kpi_pending_att')) ?></span>
+                </span>
+                <span class="stat-icon amber"><?= render_svg_icon('check') ?></span>
+            </div>
+            <div class="stat-value"><?= $pendingAttTotal ?></div>
+            <div class="stat-sub"><?= e(t('a_kpi_pending_att_sub')) ?></div>
+        </div>
+        <a href="<?= e(app_url('asprak/sessions.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
     </div>
     <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('a_kpi_pending_att')) ?></span>
-            <span class="stat-icon amber"><?= render_svg_icon('check') ?></span>
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('edit') ?></span>
+                    <span class="stat-label"><?= e(t('a_kpi_ungraded')) ?></span>
+                </span>
+                <span class="stat-icon blue"><?= render_svg_icon('edit') ?></span>
+            </div>
+            <div class="stat-value"><?= $ungradedTotal ?></div>
+            <div class="stat-sub"><?= e(t('a_kpi_ungraded_sub')) ?></div>
         </div>
-        <div class="stat-value"><?= $pendingAttTotal ?></div>
-        <div class="stat-sub"><?= e(t('a_kpi_pending_att_sub')) ?></div>
+        <a href="<?= e(app_url('asprak/grading.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
     </div>
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('a_kpi_ungraded')) ?></span>
-            <span class="stat-icon blue"><?= render_svg_icon('edit') ?></span>
+    <div class="stat-card stat-accent-green">
+        <div>
+            <div class="stat-card-top">
+                <span class="stat-label-wrap">
+                    <span class="stat-inline-dot"><?= render_svg_icon('calendar') ?></span>
+                    <span class="stat-label"><?= e(t('a_kpi_bap')) ?></span>
+                </span>
+                <span class="stat-icon green"><?= render_svg_icon('calendar') ?></span>
+            </div>
+            <div class="stat-value"><?= $totalSessions ?></div>
+            <div class="stat-sub"><?= e(t('a_kpi_bap_sub')) ?></div>
         </div>
-        <div class="stat-value"><?= $ungradedTotal ?></div>
-        <div class="stat-sub"><?= e(t('a_kpi_ungraded_sub')) ?></div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-card-top">
-            <span class="stat-label"><?= e(t('a_kpi_bap')) ?></span>
-            <span class="stat-icon green"><?= render_svg_icon('calendar') ?></span>
-        </div>
-        <div class="stat-value"><?= $totalSessions ?></div>
-        <div class="stat-sub"><?= e(t('a_kpi_bap_sub')) ?></div>
+        <a href="<?= e(app_url('asprak/sessions.php')) ?>" class="stat-link"><?= e(t('view_details')) ?> &rarr;</a>
     </div>
 </div>
 

@@ -9,254 +9,263 @@ $pdo = get_db();
 $praktikanId = (int)$user['id'];
 $selectedSem = get_selected_semester_id($pdo);
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
-    $moduleId = (int)($_POST['module_id'] ?? 0);
-    $studentNote = trim((string)($_POST['student_note'] ?? ''));
-    $repoInput = trim((string)($_POST['repo_url'] ?? ''));
+// Ambil kelas yang diikuti praktikan
+$clsSql = 'SELECT cl.id, cl.class_name, co.code AS course_code, co.name AS course_name, sem.name AS semester_name
+           FROM enrollments e
+           INNER JOIN classes cl ON cl.id = e.class_id
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN semesters sem ON sem.id = co.semester_id
+           WHERE e.praktikan_id = ?';
+$clsParams = [$praktikanId];
+if ($selectedSem !== 'all') {
+    $clsSql .= ' AND co.semester_id = ?';
+    $clsParams[] = (int)$selectedSem;
+}
+$clsSql .= ' ORDER BY co.code ASC';
+$stCls = $pdo->prepare($clsSql);
+$stCls->execute($clsParams);
+$myClasses = $stCls->fetchAll();
 
-    $chk = $pdo->prepare(
-        'SELECT m.id, m.class_id, m.deadline, e.validation_status
-         FROM modules m
-         INNER JOIN enrollments e ON e.class_id = m.class_id AND e.praktikan_id = ?
-         WHERE m.id = ?'
-    );
-    $chk->execute([$praktikanId, $moduleId]);
-    $modRow = $chk->fetch();
+$filterClassId = (int)($_GET['class_id'] ?? 0);
+$filterStatus = (string)($_GET['status'] ?? 'all');
 
-    if (!$modRow) {
-        set_flash('error', 'Modul tidak ditemukan atau Anda tidak terdaftar pada kelas tersebut.');
-        redirect('praktikan/submissions.php');
+// 1. Daftar Tugas (Google Classroom Assignments)
+$asgSql = 'SELECT a.*, cl.class_name, co.code AS course_code, co.name AS course_name,
+                  m.meeting_no, m.title AS module_title, s.session_date, u.name AS asprak_name,
+                  sub.id AS sub_id, sub.status AS sub_status, sub.is_late, sub.score, sub.submitted_at, sub.submission_type
+           FROM assignments a
+           INNER JOIN classes cl ON cl.id = a.class_id
+           INNER JOIN courses co ON co.id = cl.course_id
+           INNER JOIN enrollments e ON e.class_id = cl.id AND e.praktikan_id = ?
+           INNER JOIN users u ON u.id = a.created_by
+           LEFT JOIN modules m ON m.id = a.module_id
+           LEFT JOIN sessions s ON s.id = a.session_id
+           LEFT JOIN assignment_submissions sub ON sub.assignment_id = a.id AND sub.praktikan_id = ?';
+$asgWhere = [];
+$asgParams = [$praktikanId, $praktikanId];
+if ($filterClassId > 0) {
+    $asgWhere[] = 'a.class_id = ?';
+    $asgParams[] = $filterClassId;
+} elseif ($selectedSem !== 'all') {
+    $asgWhere[] = 'co.semester_id = ?';
+    $asgParams[] = (int)$selectedSem;
+}
+if ($asgWhere) {
+    $asgSql .= ' WHERE ' . implode(' AND ', $asgWhere);
+}
+$asgSql .= ' ORDER BY a.deadline ASC, a.id DESC';
+$stAsg = $pdo->prepare($asgSql);
+$stAsg->execute($asgParams);
+$allAssignments = $stAsg->fetchAll();
+
+$nowTs = time();
+$filteredAssignments = [];
+foreach ($allAssignments as $a) {
+    $deadlineTs = !empty($a['deadline']) ? strtotime((string)$a['deadline']) : false;
+    $isPastDeadline = ($deadlineTs !== false && $nowTs > $deadlineTs);
+
+    if (empty($a['sub_id'])) {
+        $computedState = $isPastDeadline ? 'late_missing' : 'missing';
+    } elseif ($a['sub_status'] === 'graded') {
+        $computedState = 'graded';
+    } elseif ($a['sub_status'] === 'revision') {
+        $computedState = 'revision';
+    } elseif ((int)$a['is_late'] === 1 || $a['sub_status'] === 'late') {
+        $computedState = 'late';
+    } else {
+        $computedState = 'submitted';
     }
+    $a['_state'] = $computedState;
+    $a['_past_deadline'] = $isPastDeadline;
 
-    if ($modRow['validation_status'] === 'approved') {
-        set_flash('error', 'Nilai akhir kelas ini sudah dikunci oleh Dosen sehingga pengumpulan tidak dapat diubah lagi.');
-        redirect('praktikan/submissions.php');
+    if ($filterStatus === 'all'
+        || ($filterStatus === 'missing' && in_array($computedState, ['missing', 'late_missing'], true))
+        || ($filterStatus === 'submitted' && in_array($computedState, ['submitted', 'late'], true))
+        || ($filterStatus === 'late' && in_array($computedState, ['late', 'late_missing'], true))
+        || ($filterStatus === 'graded' && $computedState === 'graded')
+    ) {
+        $filteredAssignments[] = $a;
     }
-
-    $hasFile = !empty($_FILES['report_file']['name']);
-    $hasRepo = $repoInput !== '';
-
-    if (!$hasFile && !$hasRepo) {
-        set_flash('error', 'Lampirkan Link Repository GitHub Publik atau unggah File Laporan Praktikum (minimal salah satu).');
-        redirect('praktikan/submissions.php');
-    }
-
-    // Ambil data submission lama jika ada (agar upload ulang repo tidak menghapus file lama dan sebaliknya)
-    $oldSubStmt = $pdo->prepare('SELECT * FROM submissions WHERE module_id = ? AND praktikan_id = ?');
-    $oldSubStmt->execute([$moduleId, $praktikanId]);
-    $oldSub = $oldSubStmt->fetch();
-
-    $filePath = $oldSub['file_path'] ?? '';
-    $origName = $oldSub['original_filename'] ?? '';
-    if ($hasFile) {
-        $upload = handle_file_upload($_FILES['report_file'], 'reports');
-        if (!$upload['ok']) {
-            set_flash('error', $upload['error']);
-            redirect('praktikan/submissions.php');
-        }
-        $filePath = $upload['relative_path'];
-        $origName = $upload['original_name'];
-    }
-
-    $repoUrl = $oldSub['repo_url'] ?? null;
-    $repoFull = $oldSub['repo_full_name'] ?? null;
-    $repoLastCommit = $oldSub['repo_last_commit_at'] ?? null;
-    $repoCommitCount = $oldSub['repo_commit_count'] ?? null;
-    $repoSubStatus = $oldSub['repo_submission_status'] ?? null;
-    $repoCheckedAt = $oldSub['repo_checked_at'] ?? null;
-
-    if ($hasRepo) {
-        $check = validate_github_repo($repoInput, $modRow['deadline'] ?? null);
-        if (!$check['ok']) {
-            set_flash('error', $check['error']);
-            redirect('praktikan/submissions.php');
-        }
-        $repoUrl = $check['repo_url'];
-        $repoFull = $check['repo_full_name'];
-        $repoLastCommit = $check['last_commit_at'];
-        $repoCommitCount = $check['commit_count'];
-        $repoSubStatus = $check['submission_status'];
-        $repoCheckedAt = date('Y-m-d H:i:s');
-    }
-
-    $stmtUpsert = $pdo->prepare(
-        'INSERT INTO submissions (module_id, praktikan_id, file_path, original_filename, repo_url, repo_full_name, repo_last_commit_at, repo_commit_count, repo_submission_status, repo_checked_at, student_note, submitted_at, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime("now", "localtime"), "submitted")
-         ON CONFLICT(module_id, praktikan_id) DO UPDATE SET
-            file_path = excluded.file_path,
-            original_filename = excluded.original_filename,
-            repo_url = excluded.repo_url,
-            repo_full_name = excluded.repo_full_name,
-            repo_last_commit_at = excluded.repo_last_commit_at,
-            repo_commit_count = excluded.repo_commit_count,
-            repo_submission_status = excluded.repo_submission_status,
-            repo_checked_at = excluded.repo_checked_at,
-            student_note = excluded.student_note,
-            submitted_at = excluded.submitted_at,
-            status = "submitted"'
-    );
-    $stmtUpsert->execute([
-        $moduleId, $praktikanId, $filePath, $origName,
-        $repoUrl, $repoFull, $repoLastCommit, $repoCommitCount, $repoSubStatus, $repoCheckedAt,
-        $studentNote,
-    ]);
-
-    $extraMsg = $hasRepo
-        ? " Repository {$repoFull} terverifikasi ({$repoCommitCount} commit, status: " . ($repoSubStatus === 'late' ? t('repo_late') : t('repo_on_time')) . ")."
-        : '';
-    set_flash('success', 'Tugas praktikum berhasil dikumpulkan!' . $extraMsg . ' Menunggu koreksi Asprak.');
-    redirect('praktikan/submissions.php');
 }
 
-$modSql = 'SELECT m.*, cl.class_name, co.code AS course_code, co.name AS course_name, sem.name AS semester_name, e.validation_status,
-                  s.id AS submission_id, s.file_path AS submitted_file_path, s.original_filename AS submitted_filename,
-                  s.repo_url, s.repo_full_name, s.repo_last_commit_at, s.repo_commit_count, s.repo_submission_status,
-                  s.student_note, s.submitted_at, s.pretest_score, s.practice_score, s.report_score,
-                  s.asprak_feedback, s.status AS submission_status
+// 2. Daftar Pertemuan & Modul Materi (Read-Only untuk Praktikan)
+$modSql = 'SELECT m.*, cl.class_name, co.code AS course_code, co.name AS course_name
            FROM modules m
            INNER JOIN classes cl ON cl.id = m.class_id
            INNER JOIN courses co ON co.id = cl.course_id
-           INNER JOIN semesters sem ON sem.id = co.semester_id
-           INNER JOIN enrollments e ON e.class_id = cl.id AND e.praktikan_id = ?
-           LEFT JOIN submissions s ON s.module_id = m.id AND s.praktikan_id = ?';
-$modParams = [$praktikanId, $praktikanId];
-if ($selectedSem !== 'all') {
-    $modSql .= ' WHERE co.semester_id = ?';
+           INNER JOIN enrollments e ON e.class_id = cl.id AND e.praktikan_id = ?';
+$modWhere = [];
+$modParams = [$praktikanId];
+if ($filterClassId > 0) {
+    $modWhere[] = 'm.class_id = ?';
+    $modParams[] = $filterClassId;
+} elseif ($selectedSem !== 'all') {
+    $modWhere[] = 'co.semester_id = ?';
     $modParams[] = (int)$selectedSem;
 }
+if ($modWhere) {
+    $modSql .= ' WHERE ' . implode(' AND ', $modWhere);
+}
 $modSql .= ' ORDER BY co.code ASC, m.meeting_no ASC';
-$stmtModules = $pdo->prepare($modSql);
-$stmtModules->execute($modParams);
-$modules = $stmtModules->fetchAll();
+$stMod = $pdo->prepare($modSql);
+$stMod->execute($modParams);
+$modules = $stMod->fetchAll();
 
 render_header(
-    t('sub_page_title'),
+    l('Tugas Kelas & Modul (Classroom)', 'Classwork, Assignments & Modules'),
     $user,
     'praktikan/submissions.php',
-    t('sub_page_subtitle')
+    l('Lihat seluruh tugas praktikum, tenggat waktu, unduh modul materi, dan kumpulkan tugas melalui GitHub Repo atau Upload File.', 'View all lab assignments, deadlines, download modules, and turn in work via GitHub Repo or File Upload.')
 );
 ?>
 
+<!-- Filter Bar -->
+<div class="card">
+    <div class="card-body flex items-center justify-between flex-wrap gap-3">
+        <form method="GET" class="flex items-center gap-3 flex-wrap">
+            <label style="margin:0;"><?= e(t('enroll_filter_class')) ?>:</label>
+            <select name="class_id" onchange="this.form.submit()" style="width:auto;min-width:220px;">
+                <option value="0"><?= e(t('enroll_all_classes')) ?></option>
+                <?php foreach ($myClasses as $cl): ?>
+                    <option value="<?= (int)$cl['id'] ?>" <?= (int)$cl['id'] === $filterClassId ? 'selected' : '' ?>>
+                        <?= e($cl['course_code']) ?> — <?= e($cl['class_name']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+            <input type="hidden" name="status" value="<?= e($filterStatus) ?>">
+        </form>
+
+        <div class="flex gap-2 flex-wrap">
+            <?php
+                $tabs = [
+                    'all'       => l('Semua', 'All'),
+                    'missing'   => l('Belum Dikumpulkan', 'Not Submitted'),
+                    'submitted' => l('Sudah Dikumpulkan', 'Submitted'),
+                    'late'      => l('Terlambat', 'Late'),
+                    'graded'    => l('Sudah Dinilai', 'Graded'),
+                ];
+                foreach ($tabs as $k => $lbl):
+            ?>
+                <a href="?class_id=<?= $filterClassId ?>&status=<?= e($k) ?>" class="btn btn-sm <?= $filterStatus === $k ? 'btn-primary' : 'btn-outline' ?>"><?= e($lbl) ?></a>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</div>
+
+<!-- Daftar Tugas (Ala Google Classroom) -->
 <div class="card">
     <div class="card-header">
         <div>
-            <h3><?= e(t('sub_card_title')) ?></h3>
-            <p><?= e(t('sub_card_sub')) ?></p>
+            <h3><?= e(l('Daftar Tugas Praktikum', 'Lab Assignments')) ?> (<?= count($filteredAssignments) ?>)</h3>
+            <p><?= e(l('Klik salah satu tugas untuk membaca instruksi lengkap, mengunduh lampiran soal, dan mengumpulkan tugas.', 'Click any assignment to view full instructions, download attachments, and turn in your work.')) ?></p>
         </div>
     </div>
-    <div class="card-body">
-        <?php foreach ($modules as $m): ?>
+    <div class="card-body" style="display:grid;gap:12px;">
+        <?php foreach ($filteredAssignments as $asg): ?>
             <?php
-                $starterParsed = !empty($m['starter_repo_url']) ? parse_github_repo_url((string)$m['starter_repo_url']) : null;
+                $stateBadge = match ($asg['_state']) {
+                    'graded'       => '<span class="badge badge-success">' . e(l('Sudah Dinilai', 'Graded')) . ($asg['score'] !== null ? ' &bull; ' . number_format((float)$asg['score'], 1) : '') . '</span>',
+                    'submitted'    => '<span class="badge badge-info">' . e(l('Sudah Dikumpulkan', 'Submitted')) . '</span>',
+                    'late'         => '<span class="badge badge-danger">' . e(l('Terlambat', 'Turned In Late')) . '</span>',
+                    'revision'     => '<span class="badge badge-warning">' . e(l('Perlu Revisi', 'Needs Revision')) . '</span>',
+                    'late_missing' => '<span class="badge badge-danger">' . e(l('Belum Dikumpulkan (Lewat Deadline)', 'Missing (Past Due)')) . '</span>',
+                    default        => '<span class="badge badge-neutral">' . e(l('Belum Dikumpulkan', 'Not Submitted')) . '</span>',
+                };
+                $modeBadge = match ($asg['allowed_submission_type']) {
+                    'github' => 'GitHub Repo',
+                    'file'   => l('Upload File', 'File Upload'),
+                    default  => l('GitHub / File / Keduanya', 'GitHub / File / Both'),
+                };
             ?>
-            <div class="card" style="box-shadow:none;margin-bottom:16px;">
-                <div class="card-header" style="background:var(--surface-subtle);">
-                    <div>
-                        <span class="badge badge-praktikan"><?= e($m['course_code']) ?></span>
-                        <span class="badge badge-neutral">P<?= (int)$m['meeting_no'] ?></span>
-                        <strong style="margin-left:6px;"><?= e($m['title']) ?></strong>
-                        <div class="text-xs text-muted mt-1">
-                            <?= e($m['class_name']) ?> &bull; Deadline: <strong class="mono"><?= e($m['deadline'] ?: '-') ?></strong>
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <?php if (!empty($m['file_path'])): ?>
-                            <a href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>" class="btn btn-outline btn-sm"><?= e(t('sub_download_module')) ?></a>
-                        <?php endif; ?>
-                        <?php if ($starterParsed): ?>
-                            <a href="<?= e($starterParsed['url']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm">
-                                <?= render_svg_icon('github') ?> <?= e(t('sub_open_starter')) ?>
-                            </a>
-                            <button type="button" class="btn btn-outline btn-sm" data-copy-text="git clone <?= e($starterParsed['clone_url']) ?>" data-copied-label="<?= e(t('copied')) ?>">
-                                <?= render_svg_icon('copy') ?> <?= e(t('sub_copy_clone')) ?>
-                            </button>
-                        <?php endif; ?>
-                        <?php if (!empty($m['submission_id'])): ?>
-                            <?= submission_badge((string)$m['submission_status']) ?>
-                        <?php else: ?>
-                            <span class="badge badge-neutral"><?= e(t('sub_not_submitted')) ?></span>
-                        <?php endif; ?>
-                    </div>
-                </div>
-
-                <div class="card-body">
-                    <?php if (!empty($m['description'])): ?>
-                        <p class="text-sm mb-3"><?= e($m['description']) ?></p>
-                    <?php endif; ?>
-
-                    <?php if (!empty($m['submission_id'])): ?>
-                        <div class="alert alert-info" style="flex-direction:column;align-items:flex-start;">
-                            <div class="flex items-center justify-between" style="width:100%;flex-wrap:wrap;gap:8px;">
-                                <div class="flex items-center gap-2 flex-wrap">
-                                    <?php if (!empty($m['submitted_file_path'])): ?>
-                                        <span>
-                                            <strong>File:</strong>
-                                            <a href="<?= e(app_url('download.php?type=submission&id=' . (int)$m['submission_id'])) ?>" style="text-decoration:underline;font-weight:700;">
-                                                <?= e($m['submitted_filename']) ?>
-                                            </a>
-                                        </span>
-                                    <?php endif; ?>
-                                    <?php if (!empty($m['repo_url'])): ?>
-                                        <span class="flex items-center gap-2 flex-wrap">
-                                            <a href="<?= e($m['repo_url']) ?>" target="_blank" rel="noopener" class="github-badge-link">
-                                                <?= render_svg_icon('github') ?>
-                                                <span><?= e($m['repo_full_name'] ?: $m['repo_url']) ?></span>
-                                            </a>
-                                            <?= repo_status_badge($m['repo_submission_status'] ?? null) ?>
-                                            <span class="text-xs mono"><?= (int)($m['repo_commit_count'] ?? 0) ?> commits &bull; Last: <?= e($m['repo_last_commit_at'] ?: '-') ?></span>
-                                        </span>
-                                    <?php endif; ?>
-                                </div>
-                                <?php if ($m['report_score'] !== null || $m['pretest_score'] !== null || $m['practice_score'] !== null): ?>
-                                    <div class="text-sm font-bold">
-                                        Pre: <?= $m['pretest_score'] !== null ? number_format((float)$m['pretest_score'], 1) : '-' ?> &bull;
-                                        Prak: <?= $m['practice_score'] !== null ? number_format((float)$m['practice_score'], 1) : '-' ?> &bull;
-                                        Lap: <?= $m['report_score'] !== null ? number_format((float)$m['report_score'], 1) : '-' ?>
-                                    </div>
+            <div class="classroom-item-card">
+                <div class="flex items-center justify-between gap-3 flex-wrap">
+                    <div class="flex items-center gap-3" style="min-width:0;flex:1;">
+                        <span class="classroom-icon-circle"><?= render_svg_icon('file') ?></span>
+                        <div style="min-width:0;">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="badge badge-praktikan"><?= e($asg['course_code']) ?></span>
+                                <?php if (!empty($asg['meeting_no'])): ?>
+                                    <span class="badge badge-neutral">P<?= (int)$asg['meeting_no'] ?></span>
                                 <?php endif; ?>
+                                <span class="text-xs text-muted"><?= e($modeBadge) ?></span>
                             </div>
-                            <?php if (!empty($m['asprak_feedback'])): ?>
-                                <div class="text-sm mt-2"><strong><?= e(t('sub_feedback_label')) ?>:</strong> <?= e($m['asprak_feedback']) ?></div>
-                            <?php endif; ?>
+                            <h4 style="font-size:15.5px;font-weight:700;margin-top:4px;"><?= e($asg['title']) ?></h4>
+                            <div class="text-xs text-muted mt-1">
+                                <?= e($asg['class_name']) ?> &bull;
+                                Deadline: <strong class="mono" style="<?= $asg['_past_deadline'] && empty($asg['sub_id']) ? 'color:var(--danger);' : '' ?>"><?= e($asg['deadline'] ?: l('Tanpa batas waktu', 'No due date')) ?></strong>
+                            </div>
                         </div>
-                    <?php endif; ?>
+                    </div>
 
-                    <?php if ($m['validation_status'] === 'approved'): ?>
-                        <div class="text-xs text-muted"><?= e(t('sub_locked_notice')) ?></div>
-                    <?php else: ?>
-                        <form method="POST" enctype="multipart/form-data">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="module_id" value="<?= (int)$m['id'] ?>">
-                            <div class="form-group">
-                                <label><?= e(t('sub_repo_label')) ?></label>
-                                <input type="text" name="repo_url" value="<?= e($m['repo_url'] ?? '') ?>" placeholder="https://github.com/username/tugas-modul-<?= (int)$m['meeting_no'] ?>">
-                                <div class="field-hint"><?= e(t('sub_repo_hint')) ?></div>
-                            </div>
-                            <div class="form-row">
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label><?= e(t('sub_file_label')) ?></label>
-                                    <input type="file" name="report_file">
-                                </div>
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label><?= e(t('sub_note_label')) ?> (<?= e(t('optional')) ?>)</label>
-                                    <input type="text" name="student_note" value="<?= e($m['student_note'] ?? '') ?>" placeholder="<?= e(t('sub_note_ph')) ?>">
-                                </div>
-                            </div>
-                            <div class="mt-3">
-                                <button type="submit" class="btn btn-primary btn-sm">
-                                    <?= !empty($m['submission_id']) ? e(t('sub_resubmit_btn')) : e(t('sub_submit_btn')) ?>
-                                </button>
-                            </div>
-                        </form>
-                    <?php endif; ?>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <?= $stateBadge ?>
+                        <a href="<?= e(app_url('praktikan/assignment_detail.php?id=' . (int)$asg['id'])) ?>" class="btn btn-accent btn-sm">
+                            <?= empty($asg['sub_id']) ? e(l('Buka & Kumpulkan', 'Open & Turn In')) : e(l('Lihat Detail', 'View Details')) ?> &rarr;
+                        </a>
+                    </div>
                 </div>
             </div>
         <?php endforeach; ?>
 
-        <?php if (!$modules): ?>
-            <div class="empty-state"><?= e(t('sub_empty')) ?></div>
+        <?php if (!$filteredAssignments): ?>
+            <div class="empty-state"><?= e(l('Tidak ada tugas pada filter yang dipilih.', 'No assignments match the selected filter.')) ?></div>
         <?php endif; ?>
+    </div>
+</div>
+
+<!-- Daftar Modul Materi (Read-Only untuk Praktikan) -->
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Modul Materi & Source Code Starter', 'Lab Modules & Starter Code')) ?> (<?= count($modules) ?>)</h3>
+            <p><?= e(l('Unduh panduan modul atau salin perintah git clone untuk memulai praktikum.', 'Download lab guides or copy the git clone command to start your lab work.')) ?></p>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th><?= e(t('col_course_class')) ?></th>
+                    <th><?= e(t('grades_col_module')) ?></th>
+                    <th><?= e(l('Materi & Repo Starter', 'Materials & Starter Repo')) ?></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($modules as $m): ?>
+                    <?php $starter = !empty($m['starter_repo_url']) ? parse_github_repo_url((string)$m['starter_repo_url']) : null; ?>
+                    <tr>
+                        <td>
+                            <span class="badge badge-praktikan"><?= e($m['course_code']) ?></span>
+                            <span class="badge badge-neutral">P<?= (int)$m['meeting_no'] ?></span>
+                            <div class="text-xs text-muted mt-1"><?= e($m['class_name']) ?></div>
+                        </td>
+                        <td>
+                            <div class="font-bold"><?= e($m['title']) ?></div>
+                            <div class="text-xs text-muted"><?= e($m['description']) ?></div>
+                        </td>
+                        <td>
+                            <div class="flex gap-2 flex-wrap">
+                                <?php if (!empty($m['file_path'])): ?>
+                                    <a href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>" class="btn btn-outline btn-sm">&#8681; <?= e(t('sub_download_module')) ?></a>
+                                <?php endif; ?>
+                                <?php if ($starter): ?>
+                                    <a href="<?= e($starter['url']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm"><?= render_svg_icon('github') ?> <?= e(t('sub_open_starter')) ?></a>
+                                    <button type="button" class="btn btn-outline btn-sm" data-copy-text="git clone <?= e($starter['clone_url']) ?>" data-copied-label="<?= e(t('copied')) ?>">
+                                        <?= render_svg_icon('copy') ?> <?= e(t('sub_copy_clone')) ?>
+                                    </button>
+                                <?php endif; ?>
+                                <?php if (empty($m['file_path']) && !$starter): ?>
+                                    <span class="text-xs text-muted">-</span>
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$modules): ?>
+                    <tr><td colspan="3" class="empty-state"><?= e(t('sub_empty')) ?></td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
     </div>
 </div>
 

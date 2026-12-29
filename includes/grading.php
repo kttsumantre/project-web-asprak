@@ -83,6 +83,19 @@ function recalculate_enrollment_grade(PDO $pdo, int $classId, int $praktikanId):
     $stmtAvg->execute([$classId, $praktikanId]);
     $avg = $stmtAvg->fetch();
 
+    // Integrasikan nilai rata-rata dari Tugas Classroom (assignment_submissions) jika ada
+    $stmtAsgAvg = $pdo->prepare(
+        'SELECT AVG(s.score) AS avg_asg_score
+         FROM assignment_submissions s
+         INNER JOIN assignments a ON a.id = s.assignment_id
+         WHERE a.class_id = ? AND s.praktikan_id = ? AND s.score IS NOT NULL'
+    );
+    $stmtAsgAvg->execute([$classId, $praktikanId]);
+    $avgAsgScore = $stmtAsgAvg->fetchColumn();
+    if ($avg['avg_report'] === null && $avgAsgScore !== false && $avgAsgScore !== null) {
+        $avg['avg_report'] = (float)$avgAsgScore;
+    }
+
     $stmtEnroll = $pdo->prepare('SELECT id, responsi_score FROM enrollments WHERE class_id = ? AND praktikan_id = ?');
     $stmtEnroll->execute([$classId, $praktikanId]);
     $enroll = $stmtEnroll->fetch();

@@ -9,7 +9,7 @@ $pdo = get_db();
 $type = $_GET['type'] ?? '';
 $id = (int)($_GET['id'] ?? 0);
 
-if ($id <= 0 || !in_array($type, ['module', 'submission', 'att_signature', 'att_selfie', 'att_proof', 'session_signature'], true)) {
+if ($id <= 0 || !in_array($type, ['module', 'submission', 'assignment_file', 'assignment_submission', 'att_signature', 'att_selfie', 'att_proof', 'session_signature'], true)) {
     http_response_code(400);
     exit('Permintaan berkas tidak valid.');
 }
@@ -68,6 +68,64 @@ if ($type === 'module') {
     if (!$allowed) {
         http_response_code(403);
         exit('Anda tidak memiliki izin mengunduh laporan ini.');
+    }
+
+    $filePath = $row['file_path'];
+    $downloadName = $row['original_filename'] ?: basename($filePath);
+} elseif ($type === 'assignment_file') {
+    $stmt = $pdo->prepare(
+        'SELECT a.attachment_path, a.attachment_name, a.class_id, c.dosen_id
+         FROM assignments a
+         INNER JOIN classes c ON c.id = a.class_id
+         WHERE a.id = ?'
+    );
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row || empty($row['attachment_path'])) {
+        http_response_code(404);
+        exit('Lampiran soal tugas tidak ditemukan.');
+    }
+
+    $allowed = $user['role'] === 'admin'
+        || ($user['role'] === 'dosen' && (int)$row['dosen_id'] === (int)$user['id'])
+        || ($user['role'] === 'asprak' && is_asprak_of_class($pdo, (int)$row['class_id'], (int)$user['id']));
+
+    if (!$allowed && $user['role'] === 'praktikan') {
+        $chk = $pdo->prepare('SELECT 1 FROM enrollments WHERE class_id = ? AND praktikan_id = ?');
+        $chk->execute([$row['class_id'], $user['id']]);
+        $allowed = (bool)$chk->fetchColumn();
+    }
+
+    if (!$allowed) {
+        http_response_code(403);
+        exit('Anda tidak memiliki izin mengunduh lampiran soal ini.');
+    }
+
+    $filePath = $row['attachment_path'];
+    $downloadName = $row['attachment_name'] ?: basename($filePath);
+} elseif ($type === 'assignment_submission') {
+    $stmt = $pdo->prepare(
+        'SELECT s.file_path, s.original_filename, s.praktikan_id, a.class_id, c.dosen_id
+         FROM assignment_submissions s
+         INNER JOIN assignments a ON a.id = s.assignment_id
+         INNER JOIN classes c ON c.id = a.class_id
+         WHERE s.id = ?'
+    );
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row || empty($row['file_path'])) {
+        http_response_code(404);
+        exit('File pengumpulan tugas tidak ditemukan.');
+    }
+
+    $allowed = $user['role'] === 'admin'
+        || ($user['role'] === 'dosen' && (int)$row['dosen_id'] === (int)$user['id'])
+        || ($user['role'] === 'asprak' && is_asprak_of_class($pdo, (int)$row['class_id'], (int)$user['id']))
+        || ($user['role'] === 'praktikan' && (int)$row['praktikan_id'] === (int)$user['id']);
+
+    if (!$allowed) {
+        http_response_code(403);
+        exit('Anda tidak memiliki izin mengunduh file tugas ini.');
     }
 
     $filePath = $row['file_path'];

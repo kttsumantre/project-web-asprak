@@ -193,10 +193,62 @@ SQL);
          SELECT id, asprak_id, 1 FROM classes WHERE asprak_id IS NOT NULL'
     );
 
-    // Pastikan direktori bukti izin/sakit ada
-    $proofDir = __DIR__ . '/../uploads/proofs';
-    if (!is_dir($proofDir)) {
-        @mkdir($proofDir, 0775, true);
+    // Tabel Baru: Tugas (Assignments) & Pengumpulan Tugas Multi-Opsi (Google Classroom flow)
+    $pdo->exec(<<<'SQL'
+    CREATE TABLE IF NOT EXISTS assignments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_id INTEGER NOT NULL,
+        session_id INTEGER DEFAULT NULL,
+        module_id INTEGER DEFAULT NULL,
+        title TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        attachment_path TEXT DEFAULT NULL,
+        attachment_name TEXT DEFAULT NULL,
+        attachment_link TEXT DEFAULT NULL,
+        deadline TEXT DEFAULT NULL,
+        allowed_submission_type TEXT NOT NULL DEFAULT 'both' CHECK(allowed_submission_type IN ('both', 'file', 'github')),
+        allow_late_submission INTEGER NOT NULL DEFAULT 1,
+        created_by INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE SET NULL,
+        FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS assignment_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assignment_id INTEGER NOT NULL,
+        praktikan_id INTEGER NOT NULL,
+        submission_type TEXT NOT NULL DEFAULT 'file' CHECK(submission_type IN ('file', 'github', 'both')),
+        file_path TEXT DEFAULT NULL,
+        original_filename TEXT DEFAULT NULL,
+        repo_url TEXT DEFAULT NULL,
+        repo_full_name TEXT DEFAULT NULL,
+        repo_last_commit_at TEXT DEFAULT NULL,
+        repo_commit_count INTEGER DEFAULT NULL,
+        repo_submission_status TEXT DEFAULT NULL,
+        student_note TEXT DEFAULT '',
+        is_late INTEGER NOT NULL DEFAULT 0,
+        submitted_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        score REAL DEFAULT NULL,
+        asprak_feedback TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted', 'late', 'graded', 'revision')),
+        graded_by INTEGER DEFAULT NULL,
+        graded_at TEXT DEFAULT NULL,
+        UNIQUE(assignment_id, praktikan_id),
+        FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
+        FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (graded_by) REFERENCES users(id)
+    );
+SQL);
+
+    // Pastikan direktori bukti izin/sakit & lampiran tugas ada
+    foreach ([__DIR__ . '/../uploads/proofs', __DIR__ . '/../uploads/assignments'] as $dirCheck) {
+        if (!is_dir($dirCheck)) {
+            @mkdir($dirCheck, 0775, true);
+        }
     }
 }
 
@@ -396,6 +448,54 @@ function initialize_sqlite_schema(PDO $pdo): void
         FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (graded_by) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS assignments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_id INTEGER NOT NULL,
+        session_id INTEGER DEFAULT NULL,
+        module_id INTEGER DEFAULT NULL,
+        title TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        attachment_path TEXT DEFAULT NULL,
+        attachment_name TEXT DEFAULT NULL,
+        attachment_link TEXT DEFAULT NULL,
+        deadline TEXT DEFAULT NULL,
+        allowed_submission_type TEXT NOT NULL DEFAULT 'both' CHECK(allowed_submission_type IN ('both', 'file', 'github')),
+        allow_late_submission INTEGER NOT NULL DEFAULT 1,
+        created_by INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL,
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE SET NULL,
+        FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS assignment_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assignment_id INTEGER NOT NULL,
+        praktikan_id INTEGER NOT NULL,
+        submission_type TEXT NOT NULL DEFAULT 'file' CHECK(submission_type IN ('file', 'github', 'both')),
+        file_path TEXT DEFAULT NULL,
+        original_filename TEXT DEFAULT NULL,
+        repo_url TEXT DEFAULT NULL,
+        repo_full_name TEXT DEFAULT NULL,
+        repo_last_commit_at TEXT DEFAULT NULL,
+        repo_commit_count INTEGER DEFAULT NULL,
+        repo_submission_status TEXT DEFAULT NULL,
+        student_note TEXT DEFAULT '',
+        is_late INTEGER NOT NULL DEFAULT 0,
+        submitted_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        score REAL DEFAULT NULL,
+        asprak_feedback TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted', 'late', 'graded', 'revision')),
+        graded_by INTEGER DEFAULT NULL,
+        graded_at TEXT DEFAULT NULL,
+        UNIQUE(assignment_id, praktikan_id),
+        FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
+        FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (graded_by) REFERENCES users(id)
+    );
 SQL;
     $pdo->exec($sql);
 }
@@ -469,7 +569,8 @@ function seed_initial_data(PDO $pdo): void
     $sigDir    = __DIR__ . '/../uploads/signatures';
     $selfieDir = __DIR__ . '/../uploads/selfies';
     $proofDir  = __DIR__ . '/../uploads/proofs';
-    foreach ([$modDir, $repDir, $sigDir, $selfieDir, $proofDir] as $dir) {
+    $asgDir    = __DIR__ . '/../uploads/assignments';
+    foreach ([$modDir, $repDir, $sigDir, $selfieDir, $proofDir, $asgDir] as $dir) {
         if (!is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
@@ -515,5 +616,20 @@ function seed_initial_data(PDO $pdo): void
         (2, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul1_Nadia.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Lengkap beserta source code.', 90, 90, 91, 'Sangat baik! Analisis lengkap dan bersih.', 'graded', 4, datetime('now', '-2 days')),
         (2, 8, 'reports/laporan_andi_modul1.txt', 'Laporan_Modul1_Fajar.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Mohon koreksinya kak.', 75, 78, 80, 'Cukup baik, perbaiki penamaan class CSS.', 'graded', 4, datetime('now', '-1 days')),
         (3, 7, 'reports/laporan_nadia_modul1.txt', 'Laporan_Modul2_Nadia.txt', NULL, NULL, NULL, NULL, NULL, NULL, 'Upload laporan modul 2 lebih awal.', NULL, NULL, NULL, '', 'submitted', NULL, NULL)
+    ");
+
+    // 10. Assignments & Assignment Submissions (Google Classroom Flow)
+    $sampleSoal = $asgDir . '/soal_tugas1_web.txt';
+    file_put_contents($sampleSoal, "SOAL TUGAS 1 — PRAKTIKUM PEMROGRAMAN WEB\n\nInstruksi:\n1. Buat halaman profil laboratorium responsif menggunakan HTML5 Semantik dan CSS Grid/Flexbox.\n2. Uji pada layar desktop dan mobile (<= 768px).\n3. Kumpulkan melalui Link Repository GitHub Publik atau Upload File laporan PDF/ZIP (atau keduanya).");
+
+    $pdo->exec("INSERT INTO assignments (class_id, session_id, module_id, title, description, attachment_path, attachment_name, attachment_link, deadline, allowed_submission_type, allow_late_submission, created_by) VALUES
+        (2, 2, 2, 'Tugas 1: Halaman Profil Lab Responsif', 'Buat halaman profil laboratorium responsif menggunakan HTML5 semantik dan CSS Grid/Flexbox. Sertakan screenshot desktop & mobile pada laporan atau push source code ke repository GitHub publik Anda.', 'assignments/soal_tugas1_web.txt', 'Soal_Tugas1_Web.txt', 'https://github.com/kttsumantre/project-web-asprak', '2026-12-26 23:59', 'both', 1, 4),
+        (2, 3, 3, 'Tugas 2: Form Handling PHP & Validasi Input', 'Implementasikan formulir pendaftaran praktikan dengan validasi server-side PHP, proteksi CSRF, dan pesan error yang ramah pengguna. Anda boleh mengumpulkan via Link Repo GitHub, Upload File, atau Keduanya.', NULL, NULL, 'https://github.com/kttsumantre/project-web-asprak', '2027-01-10 23:59', 'both', 1, 4),
+        (3, NULL, 4, 'Tugas 1: Perancangan ERD & Normalisasi 3NF', 'Rancang diagram ERD dan tabel ternormalisasi 3NF untuk studi kasus sistem peminjaman perangkat laboratorium. Kumpulkan dalam format PDF/DOCX atau ZIP.', NULL, NULL, NULL, '2027-01-12 23:59', 'file', 1, 4)
+    ");
+
+    $pdo->exec("INSERT INTO assignment_submissions (assignment_id, praktikan_id, submission_type, file_path, original_filename, repo_url, repo_full_name, repo_last_commit_at, repo_commit_count, repo_submission_status, student_note, is_late, score, asprak_feedback, status, graded_by, graded_at) VALUES
+        (1, 6, 'both', 'reports/laporan_andi_modul1.txt', 'Laporan_Tugas1_Andi.txt', 'https://github.com/kttsumantre/project-web-asprak', 'kttsumantre/project-web-asprak', '2026-12-25 20:15:00', 5, 'on_time', 'Sudah lengkap laporan + link repo GitHub.', 0, 88, 'Layout sangat rapi dan responsif!', 'graded', 4, datetime('now', '-2 days')),
+        (1, 7, 'file', 'reports/laporan_nadia_modul1.txt', 'Laporan_Tugas1_Nadia.txt', NULL, NULL, NULL, NULL, NULL, 'Laporan lengkap terlampir.', 0, 92, 'Sangat baik, dokumentasi jelas.', 'graded', 4, datetime('now', '-2 days'))
     ");
 }
