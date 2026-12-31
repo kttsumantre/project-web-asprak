@@ -19,7 +19,7 @@ $_SESSION['github_oauth_state'] = $state;
 $params = http_build_query([
     'client_id' => GITHUB_CLIENT_ID,
     'redirect_uri' => github_oauth_redirect_uri(),
-    'scope' => 'read:user',
+    'scope' => 'read:user public_repo',
     'state' => $state,
 ]);
 

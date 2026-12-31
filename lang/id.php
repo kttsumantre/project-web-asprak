@@ -100,6 +100,8 @@ return [
     'nav_asprak_recap_short' => 'Rekap',
     'nav_asprak_grading' => 'Koreksi & Penilaian',
     'nav_asprak_grading_short' => 'Nilai',
+    'nav_asprak_github_monitor' => 'Monitor GitHub',
+    'nav_asprak_github_monitor_short' => 'GitHub',
 
     'nav_praktikan_dashboard' => 'Beranda Praktikan',
     'nav_praktikan_dashboard_short' => 'Beranda',

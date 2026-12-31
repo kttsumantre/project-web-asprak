@@ -52,10 +52,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $moduleId = (int)($_POST['module_id'] ?? 0) ?: null;
         $deadlineRaw = trim((string)($_POST['deadline'] ?? ''));
         $deadline = $deadlineRaw !== '' ? str_replace('T', ' ', $deadlineRaw) : null;
+        if ($deadline !== null && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $deadline)) {
+            $deadline .= ':00';
+        }
         $allowedType = in_array($_POST['allowed_submission_type'] ?? '', ['both', 'file', 'github'], true)
             ? (string)$_POST['allowed_submission_type']
             : 'both';
         $allowLate = isset($_POST['allow_late_submission']) ? 1 : 0;
+        $isLocked = isset($_POST['is_locked']) ? 1 : 0;
+        $asgStatus = $isLocked === 1 ? 'closed' : 'open';
         $attLink = trim((string)($_POST['attachment_link'] ?? ''));
 
         if ($title === '') {
@@ -96,17 +101,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
                  SET session_id = ?, module_id = ?, title = ?, description = ?,
                      attachment_path = ?, attachment_name = ?, attachment_link = ?,
                      deadline = ?, allowed_submission_type = ?, allow_late_submission = ?,
+                     status = ?, is_locked = ?,
                      updated_at = datetime("now", "localtime")
                  WHERE id = ? AND class_id = ?'
             );
-            $stmt->execute([$sessionId, $moduleId, $title, $desc, $attPath, $attName, $attLink ?: null, $deadline, $allowedType, $allowLate, $asgId, $selectedClassId]);
+            $stmt->execute([$sessionId, $moduleId, $title, $desc, $attPath, $attName, $attLink ?: null, $deadline, $allowedType, $allowLate, $asgStatus, $isLocked, $asgId, $selectedClassId]);
             set_flash('success', l('Soal tugas berhasil diperbarui.', 'Assignment updated successfully.'));
         } else {
             $stmt = $pdo->prepare(
-                'INSERT INTO assignments (class_id, session_id, module_id, title, description, attachment_path, attachment_name, attachment_link, deadline, allowed_submission_type, allow_late_submission, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                'INSERT INTO assignments (class_id, session_id, module_id, title, description, attachment_path, attachment_name, attachment_link, deadline, allowed_submission_type, allow_late_submission, status, is_locked, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
-            $stmt->execute([$selectedClassId, $sessionId, $moduleId, $title, $desc, $attPath, $attName, $attLink ?: null, $deadline, $allowedType, $allowLate, $asprakId]);
+            $stmt->execute([$selectedClassId, $sessionId, $moduleId, $title, $desc, $attPath, $attName, $attLink ?: null, $deadline, $allowedType, $allowLate, $asgStatus, $isLocked, $asprakId]);
             set_flash('success', l('Tugas baru berhasil dipublikasikan ke kelas!', 'New assignment published to class!'));
         }
         redirect('asprak/classroom.php?class_id=' . $selectedClassId . '&tab=assignments');
@@ -427,6 +433,13 @@ render_header(
                         </label>
                     </div>
 
+                    <div class="form-group">
+                        <label class="flex items-center gap-2" style="cursor:pointer;">
+                            <input type="checkbox" name="is_locked" value="1" <?= (int)($editAssignment['is_locked'] ?? 0) === 1 || ($editAssignment['status'] ?? 'open') === 'closed' ? 'checked' : '' ?> style="width:auto;">
+                            <span><?= e(l('Kunci pengumpulan tugas (opsional — jika dicentang, Praktikan tidak dapat mengirim tugas)', 'Lock assignment submissions (optional — blocks student submissions when checked)')) ?></span>
+                        </label>
+                    </div>
+
                     <button type="submit" class="btn btn-primary"><?= $editAssignment ? e(t('save')) : e(l('+ Publikasikan Tugas', '+ Publish Assignment')) ?></button>
                 </form>
             </div>
@@ -456,6 +469,11 @@ render_header(
                                         <span class="badge badge-neutral">P<?= (int)$asg['meeting_no'] ?></span>
                                     <?php endif; ?>
                                     <span class="badge badge-info"><?= e($typeLabel) ?></span>
+                                    <?php if ((int)($asg['is_locked'] ?? 0) === 1 || ($asg['status'] ?? 'open') === 'closed'): ?>
+                                        <span class="badge badge-danger"><?= e(l('Terkunci', 'Locked')) ?></span>
+                                    <?php else: ?>
+                                        <span class="badge badge-success"><?= e(l('Terbuka', 'Open')) ?></span>
+                                    <?php endif; ?>
                                 </div>
                                 <h4 style="font-size:15px;font-weight:700;margin-top:6px;"><?= e($asg['title']) ?></h4>
                             </div>

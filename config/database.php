@@ -208,6 +208,8 @@ SQL);
         deadline TEXT DEFAULT NULL,
         allowed_submission_type TEXT NOT NULL DEFAULT 'both' CHECK(allowed_submission_type IN ('both', 'file', 'github')),
         allow_late_submission INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'closed')),
+        is_locked INTEGER NOT NULL DEFAULT 0,
         created_by INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -243,6 +245,17 @@ SQL);
         FOREIGN KEY (graded_by) REFERENCES users(id)
     );
 SQL);
+
+    // Pastikan kolom status & is_locked tersedia pada database SQLite lama
+    $assignmentColumns = [
+        'status'    => "TEXT NOT NULL DEFAULT 'open'",
+        'is_locked' => 'INTEGER NOT NULL DEFAULT 0',
+    ];
+    foreach ($assignmentColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'assignments', $col)) {
+            $pdo->exec("ALTER TABLE assignments ADD COLUMN {$col} {$def}");
+        }
+    }
 
     // Pastikan direktori bukti izin/sakit & lampiran tugas ada
     foreach ([__DIR__ . '/../uploads/proofs', __DIR__ . '/../uploads/assignments'] as $dirCheck) {
@@ -462,6 +475,8 @@ function initialize_sqlite_schema(PDO $pdo): void
         deadline TEXT DEFAULT NULL,
         allowed_submission_type TEXT NOT NULL DEFAULT 'both' CHECK(allowed_submission_type IN ('both', 'file', 'github')),
         allow_late_submission INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'closed')),
+        is_locked INTEGER NOT NULL DEFAULT 0,
         created_by INTEGER NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),

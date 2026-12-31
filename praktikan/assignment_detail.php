@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/layout.php';
 require_once __DIR__ . '/../includes/grading.php';
+require_once __DIR__ . '/../config/github_api.php';
 
 $user = require_role('praktikan');
 $pdo = get_db();
@@ -18,7 +19,7 @@ $stmtAsg = $pdo->prepare(
     'SELECT a.*, cl.class_name, co.code AS course_code, co.name AS course_name,
             m.meeting_no, m.title AS module_title, s.session_date,
             u.name AS asprak_name, u.github_username AS asprak_gh, u.github_avatar_url AS asprak_avatar,
-            e.validation_status AS class_grade_status
+            e.validation_status AS class_grade_status, e.validated_at AS class_grade_validated_at
      FROM assignments a
      INNER JOIN classes cl ON cl.id = a.class_id
      INNER JOIN courses co ON co.id = cl.course_id
@@ -43,12 +44,27 @@ $sub = $stmtSub->fetch() ?: null;
 
 $deadlineTs = !empty($asg['deadline']) ? strtotime((string)$asg['deadline']) : false;
 $isPastDeadline = ($deadlineTs !== false && time() > $deadlineTs);
-$isGradeLocked = ($asg['class_grade_status'] === 'approved');
+$isAssignmentLocked = ((int)($asg['is_locked'] ?? 0) === 1 || ($asg['status'] ?? 'open') === 'closed');
+// Kunci nilai kelas hanya berlaku pada tugas yang dibuat sebelum/saat nilai divalidasi Dosen.
+// Tugas baru yang dibuat sesudahnya tetap terbuka kecuali is_locked=1 atau deadline lewat tanpa allow_late.
+$createdTs = !empty($asg['created_at']) ? strtotime((string)$asg['created_at']) : false;
+$validatedTs = !empty($asg['class_grade_validated_at']) ? strtotime((string)$asg['class_grade_validated_at']) : false;
+$isGradeLocked = ($asg['class_grade_status'] === 'approved' && $validatedTs !== false && $createdTs !== false && $createdTs <= $validatedTs);
 $isGraded = ($sub && $sub['status'] === 'graded');
 $isRevision = ($sub && $sub['status'] === 'revision');
 
-$canModify = !$isGradeLocked && !$isGraded && (!$isPastDeadline || (int)$asg['allow_late_submission'] === 1 || $isRevision);
-$canUnsubmit = $sub && !$isGradeLocked && !$isGraded && (!$isPastDeadline || $isRevision);
+$canModify = !$isAssignmentLocked && !$isGradeLocked && !$isGraded && (!$isPastDeadline || (int)($asg['allow_late_submission'] ?? 1) === 1 || $isRevision);
+$canUnsubmit = $sub && !$isAssignmentLocked && !$isGradeLocked && !$isGraded && (!$isPastDeadline || $isRevision);
+
+// Ambil daftar repo GitHub jika user login dengan GitHub OAuth
+$ghToken = (string)($_SESSION['github_access_token'] ?? '');
+$ghRepos = [];
+if ($canModify && $ghToken !== '' && function_exists('getUserRepos')) {
+    $repoRes = getUserRepos($ghToken);
+    if (empty($repoRes['error']) && is_array($repoRes['data'])) {
+        $ghRepos = $repoRes['data'];
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -56,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'unsubmit') {
         if (!$canUnsubmit) {
-            set_flash('error', l('Pengumpulan tidak dapat dibatalkan karena sudah dinilai, dikunci, atau melewati batas waktu.', 'Submission cannot be unsubmitted because it is graded, locked, or past deadline.'));
+            set_flash('error', l('Pengumpulan tidak dapat dibatalkan karena tugas dikunci, sudah dinilai, atau melewati batas waktu.', 'Submission cannot be unsubmitted because it is locked, graded, or past deadline.'));
         } else {
             $pdo->prepare('DELETE FROM assignment_submissions WHERE assignment_id = ? AND praktikan_id = ?')
                 ->execute([$asgId, $praktikanId]);
@@ -67,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'submit_assignment') {
         if (!$canModify) {
-            set_flash('error', l('Pengumpulan ditutup karena sudah dinilai, dikunci Dosen, atau melewati batas waktu.', 'Submission closed (graded, locked, or past deadline).'));
+            set_flash('error', l('Pengumpulan ditutup karena tugas dikunci, sudah dinilai, atau melewati batas waktu.', 'Submission closed (locked, graded, or past deadline).'));
             redirect('praktikan/assignment_detail.php?id=' . $asgId);
         }
 
@@ -98,12 +114,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $repoUrl = $repoFull = $repoLastCommit = $repoCommitCount = $repoSubStatus = null;
         } elseif ($chosenType === 'github') {
             if ($repoInput === '') {
-                set_flash('error', l('Masukkan URL Repository GitHub publik Anda.', 'Please enter your public GitHub Repository URL.'));
+                set_flash('error', l('Masukkan atau pilih URL Repository GitHub Anda.', 'Please enter or select your GitHub Repository URL.'));
                 redirect('praktikan/assignment_detail.php?id=' . $asgId);
             }
             $filePath = $origName = null;
         } else {
-            // both: wajib isi keduanya atau minimal keduanya tersedia (bisa juga 1 saja jika resubmit)
             if ($repoInput === '' && !$hasFileUpload && empty($filePath) && empty($repoUrl)) {
                 set_flash('error', l('Lampirkan Link Repository GitHub dan/atau Upload File tugas Anda.', 'Please provide a GitHub Repository link and/or upload your file.'));
                 redirect('praktikan/assignment_detail.php?id=' . $asgId);
@@ -257,9 +272,13 @@ render_header(
             </div>
             <?php
                 if (!$sub) {
-                    echo $isPastDeadline
-                        ? '<span class="badge badge-danger">' . e(l('Lewat Deadline', 'Past Due')) . '</span>'
-                        : '<span class="badge badge-neutral">' . e(l('Belum Dikumpulkan', 'Not Submitted')) . '</span>';
+                    if ($isAssignmentLocked) {
+                        echo '<span class="badge badge-danger">' . e(l('Terkunci', 'Locked')) . '</span>';
+                    } elseif ($isPastDeadline) {
+                        echo '<span class="badge badge-danger">' . e(l('Lewat Deadline', 'Past Due')) . '</span>';
+                    } else {
+                        echo '<span class="badge badge-neutral">' . e(l('Belum Dikumpulkan', 'Not Submitted')) . '</span>';
+                    }
                 } elseif ($sub['status'] === 'graded') {
                     echo '<span class="badge badge-success">' . e(l('Sudah Dinilai', 'Graded')) . '</span>';
                 } elseif ($sub['status'] === 'revision') {
@@ -353,8 +372,29 @@ render_header(
                     <?php endif; ?>
 
                     <div id="subGithubGroup" class="form-group" style="<?= $defaultChoice === 'file' ? 'display:none;' : '' ?>">
+                        <?php if (!empty($ghRepos)): ?>
+                            <div style="margin-bottom:10px;">
+                                <label><?= e(l('Pilih dari Repositori GitHub Anda', 'Pick from Your GitHub Repositories')) ?></label>
+                                <select id="ghRepoPicker" onchange="pickGithubRepo(this.value)">
+                                    <option value="">— <?= e(l('Pilih repositori...', 'Select repository...')) ?> —</option>
+                                    <?php foreach ($ghRepos as $repo): ?>
+                                        <?php
+                                            $rUrl  = (string)($repo['html_url'] ?? '');
+                                            $rName = (string)($repo['full_name'] ?? '');
+                                            $rPriv = !empty($repo['private']) ? ' (Private)' : '';
+                                            $isSelected = (!empty($sub['repo_url']) && $sub['repo_url'] === $rUrl) ? 'selected' : '';
+                                        ?>
+                                        <?php if ($rUrl !== ''): ?>
+                                            <option value="<?= e($rUrl) ?>" <?= $isSelected ?>><?= e($rName . $rPriv) ?></option>
+                                        <?php endif; ?>
+                                    <?php endforeach; ?>
+                                </select>
+                                <div class="field-hint"><?= e(l('Otomatis terhubung dari akun GitHub Anda.', 'Automatically loaded from your GitHub account.')) ?></div>
+                            </div>
+                        <?php endif; ?>
+
                         <label><?= e(t('sub_repo_label')) ?></label>
-                        <input type="text" name="repo_url" value="<?= e($sub['repo_url'] ?? '') ?>" placeholder="https://github.com/username/nama-repo">
+                        <input type="text" id="repoUrlInput" name="repo_url" value="<?= e($sub['repo_url'] ?? '') ?>" placeholder="https://github.com/username/nama-repo">
                         <div class="field-hint"><?= e(t('sub_repo_hint')) ?></div>
                     </div>
 
@@ -376,6 +416,8 @@ render_header(
                 <div class="text-xs text-muted" style="text-align:center;padding:8px;">
                     <?php if ($isGraded): ?>
                         <?= e(l('Tugas sudah dinilai oleh Asprak.', 'This assignment has been graded by your Lab Assistant.')) ?>
+                    <?php elseif ($isAssignmentLocked): ?>
+                        <?= e(l('Pengumpulan tugas ini sedang dikunci oleh Asprak.', 'Submissions for this assignment are locked by your Lab Assistant.')) ?>
                     <?php elseif ($isGradeLocked): ?>
                         <?= e(t('sub_locked_notice')) ?>
                     <?php else: ?>
@@ -398,6 +440,12 @@ function setSubMode(mode) {
     document.querySelectorAll('[data-sub-mode]').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-sub-mode') === mode);
     });
+}
+function pickGithubRepo(url) {
+    var input = document.getElementById('repoUrlInput');
+    if (input && url) {
+        input.value = url;
+    }
 }
 </script>
 

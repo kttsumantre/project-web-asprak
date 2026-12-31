@@ -100,6 +100,8 @@ return [
     'nav_asprak_recap_short' => 'Recap',
     'nav_asprak_grading' => 'Grading & Reports',
     'nav_asprak_grading_short' => 'Grading',
+    'nav_asprak_github_monitor' => 'GitHub Monitor',
+    'nav_asprak_github_monitor_short' => 'GitHub',
 
     'nav_praktikan_dashboard' => 'Student Home',
     'nav_praktikan_dashboard_short' => 'Home',

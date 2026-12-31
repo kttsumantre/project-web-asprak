@@ -211,6 +211,8 @@ CREATE TABLE assignments (
     deadline VARCHAR(40) DEFAULT NULL,
     allowed_submission_type ENUM('both', 'file', 'github') NOT NULL DEFAULT 'both',
     allow_late_submission TINYINT(1) NOT NULL DEFAULT 1,
+    status ENUM('open', 'closed') NOT NULL DEFAULT 'open',
+    is_locked TINYINT(1) NOT NULL DEFAULT 0,
     created_by INT NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

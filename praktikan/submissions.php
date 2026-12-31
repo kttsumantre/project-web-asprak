@@ -64,8 +64,13 @@ foreach ($allAssignments as $a) {
     $deadlineTs = !empty($a['deadline']) ? strtotime((string)$a['deadline']) : false;
     $isPastDeadline = ($deadlineTs !== false && $nowTs > $deadlineTs);
 
+    $isAsgLocked = ((int)($a['is_locked'] ?? 0) === 1 || ($a['status'] ?? 'open') === 'closed');
     if (empty($a['sub_id'])) {
-        $computedState = $isPastDeadline ? 'late_missing' : 'missing';
+        if ($isAsgLocked) {
+            $computedState = 'locked';
+        } else {
+            $computedState = $isPastDeadline ? 'late_missing' : 'missing';
+        }
     } elseif ($a['sub_status'] === 'graded') {
         $computedState = 'graded';
     } elseif ($a['sub_status'] === 'revision') {
@@ -168,6 +173,7 @@ render_header(
                     'submitted'    => '<span class="badge badge-info">' . e(l('Sudah Dikumpulkan', 'Submitted')) . '</span>',
                     'late'         => '<span class="badge badge-danger">' . e(l('Terlambat', 'Turned In Late')) . '</span>',
                     'revision'     => '<span class="badge badge-warning">' . e(l('Perlu Revisi', 'Needs Revision')) . '</span>',
+                    'locked'       => '<span class="badge badge-danger">' . e(l('Terkunci', 'Locked')) . '</span>',
                     'late_missing' => '<span class="badge badge-danger">' . e(l('Belum Dikumpulkan (Lewat Deadline)', 'Missing (Past Due)')) . '</span>',
                     default        => '<span class="badge badge-neutral">' . e(l('Belum Dikumpulkan', 'Not Submitted')) . '</span>',
                 };

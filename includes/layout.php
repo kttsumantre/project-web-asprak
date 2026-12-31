@@ -25,7 +25,8 @@ function nav_items_for_role(string $role): array
             ['label' => t('nav_asprak_classroom'),  'short' => t('nav_asprak_classroom_short'),  'href' => 'asprak/classroom.php',       'icon' => 'book'],
             ['label' => t('nav_asprak_sessions'),   'short' => t('nav_asprak_sessions_short'),   'href' => 'asprak/sessions.php',        'icon' => 'calendar'],
             ['label' => t('nav_asprak_recap'),      'short' => t('nav_asprak_recap_short'),      'href' => 'asprak/attendance_recap.php','icon' => 'file'],
-            ['label' => t('nav_asprak_grading'),    'short' => t('nav_asprak_grading_short'),    'href' => 'asprak/grading.php',         'icon' => 'edit'],
+            ['label' => t('nav_asprak_grading'),        'short' => t('nav_asprak_grading_short'),        'href' => 'asprak/grading.php',          'icon' => 'edit'],
+            ['label' => t('nav_asprak_github_monitor'), 'short' => t('nav_asprak_github_monitor_short'), 'href' => 'asprak/github_monitor.php',   'icon' => 'github'],
         ],
         'praktikan' => [
             ['label' => t('nav_praktikan_dashboard'),   'short' => t('nav_praktikan_dashboard_short'),   'href' => 'praktikan/dashboard.php',   'icon' => 'home'],
