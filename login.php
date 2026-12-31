@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/config/github_oauth.php';
+require_once __DIR__ . '/config/google_oauth.php';
 
 if ($user = current_user()) {
     redirect(role_home($user['role']));
@@ -52,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $flash = get_flash();
 $oauthReady = github_oauth_configured();
+$googleOauthReady = google_oauth_configured();
 ?>
 <!DOCTYPE html>
 <html lang="<?= e(current_lang()) ?>">
@@ -72,16 +74,15 @@ $oauthReady = github_oauth_configured();
         <div class="auth-showcase-scrim" aria-hidden="true"></div>
         <div class="auth-showcase-dots" aria-hidden="true"></div>
 
-        <!-- Top-Left Sweeping Blue & Gold Curves -->
+        <!-- Refined Architectural Top-Left & Bottom Sweeping Curves -->
         <svg class="auth-showcase-ribbon-top" viewBox="0 0 380 220" fill="none" aria-hidden="true">
-            <path d="M-20 195 C45 105, 130 48, 290 -10 L375 -10 C205 55, 90 120, -20 220 Z" fill="#1266c5" opacity="0.72"/>
-            <path d="M-20 140 C40 68, 110 25, 225 -10 L275 -10 C145 35, 65 88, -20 175 Z" fill="#f5b51b"/>
+            <path d="M-20 185 C48 100, 132 45, 295 -10 L375 -10 C205 52, 92 115, -20 212 Z" fill="#1266c5" opacity="0.42"/>
+            <path d="M-20 132 C42 64, 112 22, 232 -10 L264 -10 C138 30, 64 78, -20 156 Z" fill="#f5b51b" opacity="0.92"/>
         </svg>
 
-        <!-- Bottom Sweeping Blue & Gold Curves -->
         <svg class="auth-showcase-ribbon-bottom" viewBox="0 0 760 220" preserveAspectRatio="none" fill="none" aria-hidden="true">
-            <path d="M180 220 C355 180, 520 128, 760 0 L760 220 Z" fill="#1266c5" opacity="0.48"/>
-            <path d="M270 220 C425 180, 575 128, 760 26 L760 76 C590 150, 450 190, 325 220 Z" fill="#f5b51b"/>
+            <path d="M180 220 C355 182, 520 132, 760 8 L760 220 Z" fill="#1266c5" opacity="0.32"/>
+            <path d="M275 220 C430 184, 578 134, 760 38 L760 68 C592 145, 452 188, 322 220 Z" fill="#f5b51b" opacity="0.92"/>
         </svg>
 
         <!-- Seamless Organic Wave Separator Blending Into Right Surface -->
@@ -146,21 +147,13 @@ $oauthReady = github_oauth_configured();
                 <div class="auth-uni-sign">
                     <span class="auth-uni-name"><?= e(t('app_university')) ?></span>
                     <span class="auth-uni-motto"><?= e(t('app_motto')) ?></span>
-                    <svg class="auth-uni-swoosh" viewBox="0 0 220 14" fill="none" aria-hidden="true">
-                        <path d="M2 10 C68 3, 145 2, 218 7" stroke="#f5b51b" stroke-width="3" stroke-linecap="round"/>
-                    </svg>
                 </div>
             </footer>
         </div>
     </section>
 
-    <!-- RIGHT PANEL: Light Blue Surface + White Login Card + 4 Quick Demo Accounts -->
+    <!-- RIGHT PANEL: Calm Light Surface + Elevated White Login Card + 4 Quick Demo Accounts -->
     <section class="auth-form-side">
-        <svg class="auth-right-corner" viewBox="0 0 280 160" fill="none" aria-hidden="true">
-            <path d="M280 160 L280 0 C225 78, 130 128, 0 160 Z" fill="#08275b"/>
-            <path d="M280 65 C225 108, 150 138, 55 160 L125 160 C205 138, 248 112, 280 86 Z" fill="#f5b51b"/>
-        </svg>
-
         <div class="auth-card">
             <!-- Mobile Brand Banner (visible <= 1120px) — Zero box behind logo -->
             <div class="auth-mobile-banner">
@@ -255,14 +248,27 @@ $oauthReady = github_oauth_configured();
 
             <div class="auth-divider"><span><?= e(t('login_or')) ?></span></div>
 
-            <a href="<?= e(app_url('auth_github.php')) ?>" class="btn btn-github btn-block btn-lg auth-github-btn">
-                <?= render_svg_icon('github') ?>
-                <span><?= e(t('login_github_btn')) ?></span>
-            </a>
+            <div class="auth-oauth-stack">
+                <a href="<?= e(app_url('auth_github.php')) ?>" class="btn btn-block auth-oauth-btn auth-github-btn">
+                    <span class="oauth-btn-logo" aria-hidden="true">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="#24292f"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
+                    </span>
+                    <span><?= e(t('login_github_btn')) ?></span>
+                </a>
+                <a href="<?= e(app_url('auth_google_login.php')) ?>" class="btn btn-block auth-oauth-btn auth-google-btn">
+                    <span class="oauth-btn-logo" aria-hidden="true">
+                        <svg width="19" height="19" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/><path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.105-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.225 1.18-3.24 0-5.985-2.18-6.965-5.12H1.045v3.14C3.055 21.18 7.21 24 12 24Z"/><path fill="#FBBC05" d="M5.035 14.05c-.25-.74-.395-1.53-.395-2.35s.145-1.61.395-2.35V6.21H1.045A11.98 11.98 0 0 0 0 11.7c0 1.94.465 3.77 1.045 5.49l3.99-3.14Z"/><path fill="#EA4335" d="M12 4.75c1.8 0 3.41.62 4.685 1.83l3.51-3.51C18.075 1.19 15.3 0 12 0 7.21 0 3.055 2.82 1.045 6.91l3.99 3.14C6.015 7.11 8.76 4.75 12 4.75Z"/></svg>
+                    </span>
+                    <span><?= e(t('login_google_btn')) ?></span>
+                </a>
+            </div>
             <div class="field-hint auth-github-hint">
                 <?= e(t('login_github_hint')) ?>
                 <?php if (!$oauthReady): ?>
                     <span class="text-xs" style="display:block;color:var(--warning);margin-top:2px;"><?= e(t('login_oauth_unconfigured_hint')) ?></span>
+                <?php endif; ?>
+                <?php if (!$googleOauthReady): ?>
+                    <span class="text-xs" style="display:block;color:var(--warning);margin-top:2px;"><?= e(t('login_google_unconfigured_hint')) ?></span>
                 <?php endif; ?>
             </div>
 

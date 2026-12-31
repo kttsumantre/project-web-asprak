@@ -135,9 +135,11 @@ return [
     'login_password_placeholder' => 'Enter your password',
     'login_submit' => 'Sign In to Dashboard',
     'login_or' => 'or',
+    'login_google_btn' => 'Sign in with Google',
     'login_github_btn' => 'Sign in with GitHub',
-    'login_github_hint' => 'Available for accounts whose GitHub username has been registered by the Lab Admin.',
-    'login_oauth_unconfigured_hint' => '(OAuth Client ID is not configured yet in config/github_oauth.php)',
+    'login_github_hint' => 'Available for accounts (Email / GitHub) pre-registered by the Lab Admin.',
+    'login_oauth_unconfigured_hint' => '(OAuth Client ID is not configured yet in .env)',
+    'login_google_unconfigured_hint' => '(Google OAuth Client ID is not configured yet in .env)',
     'login_demo_label' => 'Quick sign in with demo accounts',
     'login_demo_filled' => 'Demo credentials filled — click Sign In to continue.',
     'login_portal_badge' => 'Lab Portal',
@@ -169,6 +171,15 @@ return [
     'oauth_token_failed' => 'Failed to exchange authorization code with GitHub. Check your OAuth App settings.',
     'oauth_user_not_found' => 'GitHub account @{username} is not registered in SIMLAB UP yet. Please contact the Lab Admin to register your account first.',
     'oauth_login_success' => 'Signed in with GitHub (@{username})! Your avatar and GitHub stats have been refreshed.',
+
+    // Google OAuth Messages
+    'google_oauth_not_configured' => 'Google OAuth is not configured yet (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET are empty in .env). Please sign in using Email/ID.',
+    'google_oauth_denied' => 'Google sign-in was cancelled.',
+    'google_oauth_state_invalid' => 'Google OAuth security validation failed. Please try signing in again.',
+    'google_oauth_token_failed' => 'Failed to verify authorization with Google. Check your Google OAuth settings.',
+    'google_oauth_email_unverified' => 'Your Google account email is not verified.',
+    'google_oauth_user_not_found' => 'Google email ({email}) is not registered in SIMLAB UP yet. Please contact the Lab Admin to register your account first.',
+    'google_oauth_login_success' => 'Signed in with Google ({email})! Welcome back, {name}.',
 
     // Status Badges & Common Labels
     'badge_val_approved' => 'Lecturer Approved',

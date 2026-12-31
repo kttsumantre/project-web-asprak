@@ -135,9 +135,11 @@ return [
     'login_password_placeholder' => 'Masukkan kata sandi',
     'login_submit' => 'Masuk ke Dashboard',
     'login_or' => 'atau',
+    'login_google_btn' => 'Masuk dengan Google',
     'login_github_btn' => 'Masuk dengan GitHub',
-    'login_github_hint' => 'Hanya untuk akun yang username GitHub-nya sudah didaftarkan oleh Admin Lab.',
-    'login_oauth_unconfigured_hint' => '(OAuth Client ID belum disetel di config/github_oauth.php)',
+    'login_github_hint' => 'Hanya untuk akun (Email / GitHub) yang sudah didaftarkan oleh Admin Lab.',
+    'login_oauth_unconfigured_hint' => '(OAuth Client ID belum disetel di .env)',
+    'login_google_unconfigured_hint' => '(Google OAuth Client ID belum disetel di .env)',
     'login_demo_label' => 'Coba cepat dengan akun demo',
     'login_demo_filled' => 'Akun demo terisi — klik Masuk ke Dashboard untuk melanjutkan.',
     'login_portal_badge' => 'Portal Praktikum',
@@ -169,6 +171,15 @@ return [
     'oauth_token_failed' => 'Gagal menukar kode otorisasi dengan GitHub. Periksa konfigurasi OAuth App Anda.',
     'oauth_user_not_found' => 'Akun GitHub @{username} belum terdaftar pada sistem SIMLAB UP. Silakan hubungi Admin Lab untuk mendaftarkan akun Anda terlebih dahulu.',
     'oauth_login_success' => 'Berhasil masuk via GitHub (@{username})! Foto profil & statistik GitHub Anda telah diperbarui.',
+
+    // Google OAuth Messages
+    'google_oauth_not_configured' => 'Login Google OAuth belum dikonfigurasi oleh pengelola server (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET kosong di .env). Silakan login menggunakan Email/NIM.',
+    'google_oauth_denied' => 'Proses masuk dengan Google dibatalkan.',
+    'google_oauth_state_invalid' => 'Validasi keamanan Google OAuth gagal. Silakan coba masuk kembali.',
+    'google_oauth_token_failed' => 'Gagal memverifikasi otorisasi dengan Google. Periksa konfigurasi Google OAuth Anda.',
+    'google_oauth_email_unverified' => 'Email akun Google Anda belum terverifikasi.',
+    'google_oauth_user_not_found' => 'Email Google ({email}) belum terdaftar pada sistem SIMLAB UP. Silakan hubungi Admin Lab untuk mendaftarkan akun Anda terlebih dahulu.',
+    'google_oauth_login_success' => 'Berhasil masuk via Google ({email})! Selamat datang, {name}.',
 
     // Status Badges & Common Labels
     'badge_val_approved' => 'Tervalidasi Dosen',
