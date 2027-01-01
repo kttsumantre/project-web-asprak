@@ -9,13 +9,21 @@ if (!defined('GITHUB_ORG_NAME')) {
 if (!defined('GITHUB_ORG_TOKEN')) {
     define('GITHUB_ORG_TOKEN', simlab_env('GITHUB_ORG_TOKEN', ''));
 }
+if (!defined('GITHUB_WEBHOOK_SECRET')) {
+    define('GITHUB_WEBHOOK_SECRET', simlab_env('GITHUB_WEBHOOK_SECRET', ''));
+}
 
 /**
- * Helper untuk memanggil GitHub REST API.
+ * Helper untuk memanggil GitHub REST API dengan pengukuran latensi (duration_ms).
  */
-function githubApiRequest(string $endpoint, ?string $token = null): array
-{
+function githubApiRequest(
+    string $endpoint,
+    ?string $token = null,
+    string $method = 'GET',
+    ?array $jsonBody = null
+): array {
     $url = 'https://api.github.com' . $endpoint;
+    $startedAt = hrtime(true);
 
     $headers = [
         'Accept: application/vnd.github+json',
@@ -28,38 +36,101 @@ function githubApiRequest(string $endpoint, ?string $token = null): array
     }
 
     if (!function_exists('curl_init')) {
-        return ['error' => true, 'code' => 0, 'message' => 'Ekstensi cURL PHP tidak aktif.', 'data' => []];
+        return [
+            'error'       => true,
+            'code'        => 0,
+            'duration_ms' => 0,
+            'message'     => 'Ekstensi cURL PHP tidak aktif.',
+            'data'        => [],
+        ];
     }
 
     $ch = curl_init($url);
-    curl_setopt_array($ch, [
+    $opts = [
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CUSTOMREQUEST  => strtoupper($method),
         CURLOPT_HTTPHEADER     => $headers,
         CURLOPT_TIMEOUT        => 15,
         CURLOPT_CONNECTTIMEOUT => 5,
-    ]);
+    ];
+    if ($jsonBody !== null) {
+        $headers[] = 'Content-Type: application/json';
+        $opts[CURLOPT_HTTPHEADER] = $headers;
+        $opts[CURLOPT_POSTFIELDS] = json_encode($jsonBody);
+    }
+    curl_setopt_array($ch, $opts);
 
     $response = curl_exec($ch);
     $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curlErr  = curl_error($ch);
     curl_close($ch);
 
+    $durationMs = (int)max(0, round((hrtime(true) - $startedAt) / 1_000_000));
+
     if ($curlErr !== '' || $response === false) {
-        return ['error' => true, 'code' => $httpCode, 'message' => $curlErr !== '' ? $curlErr : 'Gagal membaca respons GitHub API', 'data' => []];
+        return [
+            'error'       => true,
+            'code'        => $httpCode,
+            'duration_ms' => $durationMs,
+            'message'     => $curlErr !== '' ? $curlErr : 'Gagal membaca respons GitHub API',
+            'data'        => [],
+        ];
     }
 
     $data = json_decode((string)$response, true);
 
     if ($httpCode >= 400 || !is_array($data)) {
         return [
-            'error'   => true,
-            'code'    => $httpCode,
-            'message' => is_array($data) ? (string)($data['message'] ?? 'Gagal menghubungi GitHub API') : 'Gagal menghubungi GitHub API',
-            'data'    => [],
+            'error'       => true,
+            'code'        => $httpCode,
+            'duration_ms' => $durationMs,
+            'message'     => is_array($data) ? (string)($data['message'] ?? 'Gagal menghubungi GitHub API') : 'Gagal menghubungi GitHub API',
+            'data'        => [],
         ];
     }
 
-    return ['error' => false, 'code' => $httpCode, 'data' => $data];
+    return [
+        'error'       => false,
+        'code'        => $httpCode,
+        'duration_ms' => $durationMs,
+        'data'        => $data,
+    ];
+}
+
+/**
+ * Catat log performa sinkronisasi / webhook / arsip ke tabel sync_logs.
+ */
+function log_sync_event(
+    PDO $pdo,
+    ?int $submissionId,
+    ?int $triggeredBy,
+    string $actionType,
+    ?int $httpStatus,
+    int $durationMs,
+    string $status,
+    string $message = ''
+): void {
+    $allowedActions = ['single_sync', 'batch_sync', 'webhook', 'archive'];
+    $safeAction = in_array($actionType, $allowedActions, true) ? $actionType : 'single_sync';
+    $safeStatus = $status === 'success' ? 'success' : 'failed';
+
+    try {
+        $stmt = $pdo->prepare(
+            'INSERT INTO sync_logs (submission_id, triggered_by, action_type, http_status, duration_ms, status, message)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $submissionId,
+            $triggeredBy,
+            $safeAction,
+            $httpStatus,
+            max(0, $durationMs),
+            $safeStatus,
+            mb_substr($message, 0, 500),
+        ]);
+    } catch (Throwable $e) {
+        // Jangan menggagalkan alur utama jika pencatatan log mengalami kendala
+    }
 }
 
 /**
@@ -79,18 +150,22 @@ function getRepoLatestCommit(string $owner, string $repo, ?string $token = null)
 
     if (!empty($res['error']) || empty($res['data'][0]) || !is_array($res['data'][0])) {
         return [
-            'error' => true,
-            'date'  => null,
-            'msg'   => (string)($res['message'] ?? 'Belum ada commit'),
+            'error'       => true,
+            'code'        => (int)($res['code'] ?? 0),
+            'duration_ms' => (int)($res['duration_ms'] ?? 0),
+            'date'        => null,
+            'msg'         => (string)($res['message'] ?? 'Belum ada commit'),
         ];
     }
 
     $commit = is_array($res['data'][0]['commit'] ?? null) ? $res['data'][0]['commit'] : [];
 
     return [
-        'error' => false,
-        'date'  => $commit['author']['date'] ?? ($commit['committer']['date'] ?? null), // ISO 8601 (UTC)
-        'msg'   => (string)($commit['message'] ?? ''),
+        'error'       => false,
+        'code'        => (int)($res['code'] ?? 200),
+        'duration_ms' => (int)($res['duration_ms'] ?? 0),
+        'date'        => $commit['author']['date'] ?? ($commit['committer']['date'] ?? null), // ISO 8601 (UTC)
+        'msg'         => (string)($commit['message'] ?? ''),
     ];
 }
 
@@ -221,7 +296,6 @@ function buildSimlabForkRepoName(array $meta): string
     $repoName = preg_replace('/-+/', '-', $repoName) ?? $repoName;
     $repoName = trim($repoName, '-');
 
-    // Batas maksimal nama repository GitHub adalah 100 karakter
     if (strlen($repoName) > 100) {
         $repoName = rtrim(substr($repoName, 0, 100), '-');
     }
@@ -242,14 +316,9 @@ function forkRepoToOrg(
     $targetOrg = ($orgName !== null && $orgName !== '') ? $orgName : GITHUB_ORG_NAME;
     $token = ($orgToken !== null && $orgToken !== '') ? $orgToken : GITHUB_ORG_TOKEN;
     if ($token === '') {
-        return ['success' => false, 'message' => 'GITHUB_ORG_TOKEN belum diset di file .env'];
+        return ['success' => false, 'code' => 0, 'duration_ms' => 0, 'message' => 'GITHUB_ORG_TOKEN belum diset di file .env'];
     }
 
-    if (!function_exists('curl_init')) {
-        return ['success' => false, 'message' => 'Ekstensi cURL PHP tidak aktif.'];
-    }
-
-    $url = 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/forks';
     $bodyData = ['organization' => $targetOrg];
     $cleanCustomName = '';
     if ($customName !== null && trim($customName) !== '') {
@@ -263,50 +332,213 @@ function forkRepoToOrg(
             $bodyData['name'] = $cleanCustomName;
         }
     }
-    $payload = json_encode($bodyData);
 
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => $payload,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 15,
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_HTTPHEADER     => [
-            'Authorization: Bearer ' . $token,
-            'Accept: application/vnd.github+json',
-            'User-Agent: SIMLAB-App',
-            'Content-Type: application/json',
-        ],
-    ]);
-
-    $response = curl_exec($ch);
-    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlErr  = curl_error($ch);
-    curl_close($ch);
-
-    if ($curlErr !== '' || $response === false) {
-        return ['success' => false, 'message' => 'cURL Error: ' . ($curlErr !== '' ? $curlErr : 'Gagal menghubungi GitHub API')];
-    }
-
-    $data = json_decode((string)$response, true);
+    $endpoint = '/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/forks';
+    $res = githubApiRequest($endpoint, $token, 'POST', $bodyData);
+    $httpCode = (int)($res['code'] ?? 0);
+    $durationMs = (int)($res['duration_ms'] ?? 0);
+    $data = is_array($res['data'] ?? null) ? $res['data'] : [];
 
     // GitHub mengembalikan HTTP 202 (Accepted) saat fork berhasil dijadwalkan
     if ($httpCode === 202 || $httpCode === 200) {
-        $finalRepoName = $cleanCustomName !== '' ? $cleanCustomName : $repo;
-        $htmlUrl = is_array($data) ? (string)($data['html_url'] ?? '') : '';
+        $finalRepoName = $cleanCustomName !== '' ? $cleanCustomName : (string)($data['name'] ?? $repo);
+        $fullName = (string)($data['full_name'] ?? "{$targetOrg}/{$finalRepoName}");
+        $htmlUrl = (string)($data['html_url'] ?? "https://github.com/{$targetOrg}/{$finalRepoName}");
         return [
-            'success'   => true,
-            'message'   => 'Berhasil di-fork ke ' . $targetOrg . '/' . $finalRepoName,
-            'repo_name' => $finalRepoName,
-            'html_url'  => $htmlUrl !== '' ? $htmlUrl : "https://github.com/{$targetOrg}/{$finalRepoName}",
-            'data'      => is_array($data) ? $data : [],
+            'success'     => true,
+            'code'        => $httpCode,
+            'duration_ms' => $durationMs,
+            'message'     => 'Berhasil di-fork ke ' . $fullName,
+            'repo_name'   => $finalRepoName,
+            'full_name'   => $fullName,
+            'html_url'    => $htmlUrl,
+            'data'        => $data,
         ];
     }
 
-    $msg = is_array($data) ? (string)($data['message'] ?? "Gagal fork (HTTP {$httpCode})") : "Gagal fork (HTTP {$httpCode})";
     return [
-        'success' => false,
-        'message' => $msg,
+        'success'     => false,
+        'code'        => $httpCode,
+        'duration_ms' => $durationMs,
+        'message'     => (string)($res['message'] ?? "Gagal fork (HTTP {$httpCode})"),
+    ];
+}
+
+/**
+ * Arsipkan permanen (read-only freeze) repository fork di GitHub Organization.
+ * Endpoint: PATCH /repos/{org}/{repo} dengan {"archived": true}
+ */
+function archiveOrgRepo(string $orgName, string $repoName, ?string $orgToken = null): array
+{
+    $targetOrg = trim($orgName) !== '' ? trim($orgName) : GITHUB_ORG_NAME;
+    $token = ($orgToken !== null && $orgToken !== '') ? $orgToken : GITHUB_ORG_TOKEN;
+    if ($token === '') {
+        return ['success' => false, 'code' => 0, 'duration_ms' => 0, 'message' => 'GITHUB_ORG_TOKEN belum diset di file .env'];
+    }
+
+    $endpoint = '/repos/' . rawurlencode($targetOrg) . '/' . rawurlencode($repoName);
+    $res = githubApiRequest($endpoint, $token, 'PATCH', ['archived' => true]);
+    $httpCode = (int)($res['code'] ?? 0);
+    $durationMs = (int)($res['duration_ms'] ?? 0);
+    $data = is_array($res['data'] ?? null) ? $res['data'] : [];
+
+    if (empty($res['error']) && !empty($data['archived'])) {
+        return [
+            'success'     => true,
+            'code'        => $httpCode,
+            'duration_ms' => $durationMs,
+            'full_name'   => (string)($data['full_name'] ?? "{$targetOrg}/{$repoName}"),
+            'html_url'    => (string)($data['html_url'] ?? "https://github.com/{$targetOrg}/{$repoName}"),
+            'message'     => "Repo {$targetOrg}/{$repoName} berhasil diarsipkan permanen (read-only).",
+        ];
+    }
+
+    return [
+        'success'     => false,
+        'code'        => $httpCode,
+        'duration_ms' => $durationMs,
+        'message'     => (string)($res['message'] ?? "Gagal mengarsipkan repo (HTTP {$httpCode})"),
+    ];
+}
+
+/**
+ * Ambil daftar file root + sampel teks (README & file kode utama) untuk deteksi kemiripan dasar.
+ */
+function getRepoSimilaritySnapshot(string $owner, string $repo, ?string $token = null): array
+{
+    $endpoint = '/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/contents';
+    $res = githubApiRequest($endpoint, $token);
+    if (!empty($res['error']) || !is_array($res['data'])) {
+        return [
+            'error'       => true,
+            'message'     => (string)($res['message'] ?? 'Gagal membaca struktur file repo'),
+            'files'       => [],
+            'sampled'     => [],
+            'text'        => '',
+            'duration_ms' => (int)($res['duration_ms'] ?? 0),
+        ];
+    }
+
+    $codeExts = ['php', 'js', 'ts', 'py', 'java', 'html', 'css', 'sql', 'c', 'cpp', 'go', 'md', 'txt'];
+    $allFiles = [];
+    $candidates = [];
+
+    foreach ($res['data'] as $item) {
+        if (!is_array($item) || empty($item['name'])) {
+            continue;
+        }
+        $name = (string)$item['name'];
+        $type = (string)($item['type'] ?? 'file');
+        $allFiles[] = $type === 'dir' ? $name . '/' : $name;
+
+        if ($type !== 'file') {
+            continue;
+        }
+        $size = (int)($item['size'] ?? 0);
+        if ($size <= 0 || $size > 35000) {
+            continue;
+        }
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (in_array($ext, $codeExts, true)) {
+            $priority = str_starts_with(strtolower($name), 'readme') ? 2 : 1;
+            $candidates[] = ['name' => $name, 'path' => (string)($item['path'] ?? $name), 'priority' => $priority];
+        }
+    }
+
+    // Prioritaskan file kode utama terlebih dahulu, lalu README, maksimal 3 file per repo agar cepat & hemat rate-limit
+    usort($candidates, static fn(array $a, array $b): int => $a['priority'] <=> $b['priority']);
+    $selected = array_slice($candidates, 0, 3);
+
+    $sampledFiles = [];
+    $chunks = [];
+    $totalMs = (int)($res['duration_ms'] ?? 0);
+
+    foreach ($selected as $f) {
+        $fRes = githubApiRequest('/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/contents/' . str_replace('%2F', '/', rawurlencode($f['path'])), $token);
+        $totalMs += (int)($fRes['duration_ms'] ?? 0);
+        if (empty($fRes['error']) && is_array($fRes['data']) && !empty($fRes['data']['content'])) {
+            $decoded = base64_decode(str_replace(["\r", "\n"], '', (string)$fRes['data']['content']), true);
+            if (is_string($decoded) && $decoded !== '') {
+                $sampledFiles[] = $f['name'];
+                $chunks[] = mb_substr($decoded, 0, 12000);
+            }
+        }
+    }
+
+    sort($allFiles);
+
+    return [
+        'error'       => false,
+        'message'     => '',
+        'files'       => $allFiles,
+        'sampled'     => $sampledFiles,
+        'text'        => implode("\n", $chunks),
+        'duration_ms' => $totalMs,
+    ];
+}
+
+/**
+ * Hitung kemiripan dasar antara dua teks menggunakan Cosine Similarity berbasis token kata & similar_text().
+ */
+function computeCodeSimilarity(array $snapA, array $snapB): array
+{
+    $tokenize = static function (string $text): array {
+        $lower = strtolower($text);
+        $tokens = preg_split('/[^a-z0-9_]+/', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $freq = [];
+        foreach ($tokens as $tok) {
+            if (strlen($tok) < 2) {
+                continue;
+            }
+            $freq[$tok] = ($freq[$tok] ?? 0) + 1;
+        }
+        return $freq;
+    };
+
+    $freqA = $tokenize((string)($snapA['text'] ?? ''));
+    $freqB = $tokenize((string)($snapB['text'] ?? ''));
+
+    $dot = 0.0;
+    $normA = 0.0;
+    $normB = 0.0;
+    foreach ($freqA as $k => $v) {
+        $normA += $v * $v;
+        if (isset($freqB[$k])) {
+            $dot += $v * $freqB[$k];
+        }
+    }
+    foreach ($freqB as $v) {
+        $normB += $v * $v;
+    }
+    $cosinePct = ($normA > 0 && $normB > 0) ? round(($dot / (sqrt($normA) * sqrt($normB))) * 100, 1) : 0.0;
+
+    // Normalize whitespace & limit length for fast similar_text()
+    $normTextA = substr(trim(preg_replace('/\s+/', ' ', strtolower((string)($snapA['text'] ?? ''))) ?? ''), 0, 4000);
+    $normTextB = substr(trim(preg_replace('/\s+/', ' ', strtolower((string)($snapB['text'] ?? ''))) ?? ''), 0, 4000);
+    $similarPct = 0.0;
+    if ($normTextA !== '' && $normTextB !== '') {
+        similar_text($normTextA, $normTextB, $similarPct);
+        $similarPct = round($similarPct, 1);
+    }
+
+    // Kemiripan struktur file (Jaccard similarity)
+    $filesA = array_map('strtolower', (array)($snapA['files'] ?? []));
+    $filesB = array_map('strtolower', (array)($snapB['files'] ?? []));
+    $shared = array_values(array_intersect($filesA, $filesB));
+    $unionCount = count(array_unique(array_merge($filesA, $filesB)));
+    $structurePct = $unionCount > 0 ? round((count($shared) / $unionCount) * 100, 1) : 0.0;
+
+    $hasText = ($normTextA !== '' && $normTextB !== '');
+    $overall = $hasText
+        ? round(($cosinePct * 0.55) + ($similarPct * 0.30) + ($structurePct * 0.15), 1)
+        : $structurePct;
+
+    return [
+        'overall_pct'   => $overall,
+        'cosine_pct'    => $cosinePct,
+        'similar_pct'   => $similarPct,
+        'structure_pct' => $structurePct,
+        'shared_files'  => $shared,
+        'level'         => $overall >= 70 ? 'high' : ($overall >= 40 ? 'medium' : 'low'),
     ];
 }

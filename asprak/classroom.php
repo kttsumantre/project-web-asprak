@@ -435,7 +435,11 @@ render_header(
 
                     <div class="form-group">
                         <label class="flex items-center gap-2" style="cursor:pointer;">
-                            <input type="checkbox" name="is_locked" value="1" <?= (int)($editAssignment['is_locked'] ?? 0) === 1 || ($editAssignment['status'] ?? 'open') === 'closed' ? 'checked' : '' ?> style="width:auto;">
+                            <input type="checkbox" name="is_locked" value="1" <?= (int)($editAssignment['is_locked'] ?? 0) === 1 || ($editAssignment['status'] ?? 'open') === 'closed' ? 'checked' : '' ?> style="width:auto;"
+                                   data-confirm-check="<?= e(l('Yakin ingin mengunci tugas ini? Praktikan tidak akan dapat mengirim atau mengubah pengumpulan tugas.', 'Are you sure you want to lock this assignment? Students will not be able to submit or update their work.')) ?>"
+                                   data-confirm-title="<?= e(l('Kunci Pengumpulan Tugas?', 'Lock Assignment?')) ?>"
+                                   data-confirm-ok="<?= e(l('Ya, Kunci Tugas', 'Yes, Lock')) ?>"
+                                   data-confirm-tone="warning">
                             <span><?= e(l('Kunci pengumpulan tugas (opsional — jika dicentang, Praktikan tidak dapat mengirim tugas)', 'Lock assignment submissions (optional — blocks student submissions when checked)')) ?></span>
                         </label>
                     </div>
@@ -502,7 +506,11 @@ render_header(
                             <div class="flex gap-2 flex-wrap">
                                 <a href="<?= e(app_url('asprak/grading.php?class_id=' . $selectedClassId . '&assignment_id=' . (int)$asg['id'])) ?>" class="btn btn-accent btn-sm"><?= e(l('Koreksi Tugas', 'Grade')) ?></a>
                                 <a href="?class_id=<?= $selectedClassId ?>&tab=assignments&edit_asg=<?= (int)$asg['id'] ?>" class="btn btn-outline btn-sm"><?= e(t('edit')) ?></a>
-                                <form method="POST" onsubmit="return confirm('<?= e(l('Hapus tugas ini beserta seluruh data pengumpulannya?', 'Delete this assignment and its submissions?')) ?>')">
+                                <form method="POST"
+                                      data-confirm="<?= e(l('Hapus tugas ini beserta seluruh data pengumpulannya? Tindakan ini tidak dapat dibatalkan.', 'Delete this assignment and all its submissions? This action cannot be undone.')) ?>"
+                                      data-confirm-title="<?= e(l('Hapus Tugas', 'Delete Assignment')) ?>"
+                                      data-confirm-ok="<?= e(l('Ya, Hapus', 'Yes, Delete')) ?>"
+                                      data-confirm-tone="danger">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="delete_assignment">
                                     <input type="hidden" name="assignment_id" value="<?= (int)$asg['id'] ?>">
@@ -607,7 +615,11 @@ render_header(
                                 <td>
                                     <div class="flex gap-2">
                                         <a href="?class_id=<?= $selectedClassId ?>&tab=modules&edit_mod=<?= (int)$m['id'] ?>" class="btn btn-outline btn-sm"><?= e(t('edit')) ?></a>
-                                        <form method="POST" onsubmit="return confirm('<?= e(l('Hapus modul ini?', 'Delete this module?')) ?>')">
+                                        <form method="POST"
+                                              data-confirm="<?= e(l('Hapus modul praktikum ini?', 'Delete this lab module?')) ?>"
+                                              data-confirm-title="<?= e(l('Hapus Modul', 'Delete Module')) ?>"
+                                              data-confirm-ok="<?= e(l('Ya, Hapus', 'Yes, Delete')) ?>"
+                                              data-confirm-tone="danger">
                                             <?= csrf_field() ?>
                                             <input type="hidden" name="action" value="delete_module">
                                             <input type="hidden" name="module_id" value="<?= (int)$m['id'] ?>">
@@ -710,7 +722,11 @@ render_header(
                                     <div class="flex gap-2 flex-wrap">
                                         <a href="<?= e(app_url('asprak/sessions.php?class_id=' . $selectedClassId . '&session_id=' . (int)$s['id'])) ?>" class="btn btn-accent btn-sm">Absensi</a>
                                         <a href="?class_id=<?= $selectedClassId ?>&tab=sessions&edit_ses=<?= (int)$s['id'] ?>" class="btn btn-outline btn-sm"><?= e(t('edit')) ?></a>
-                                        <form method="POST" onsubmit="return confirm('<?= e(l('Hapus pertemuan ini beserta absensinya?', 'Delete this session and its attendance records?')) ?>')">
+                                        <form method="POST"
+                                              data-confirm="<?= e(l('Hapus pertemuan ini beserta seluruh data absensinya?', 'Delete this session and its attendance records?')) ?>"
+                                              data-confirm-title="<?= e(l('Hapus Pertemuan', 'Delete Session')) ?>"
+                                              data-confirm-ok="<?= e(l('Ya, Hapus', 'Yes, Delete')) ?>"
+                                              data-confirm-tone="danger">
                                             <?= csrf_field() ?>
                                             <input type="hidden" name="action" value="delete_session">
                                             <input type="hidden" name="session_id" value="<?= (int)$s['id'] ?>">

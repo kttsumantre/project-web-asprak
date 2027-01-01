@@ -338,7 +338,11 @@ render_header(
                     <?php endif; ?>
 
                     <?php if ($canUnsubmit): ?>
-                        <form method="POST" class="mt-3" onsubmit="return confirm('<?= e(l('Batalkan pengumpulan tugas ini? Anda bisa mengunggah ulang sebelum deadline.', 'Unsubmit this work? You can turn it in again before the deadline.')) ?>')">
+                        <form method="POST" class="mt-3"
+                              data-confirm="<?= e(l('Batalkan pengumpulan tugas ini? Anda bisa mengunggah ulang sebelum deadline.', 'Unsubmit this work? You can turn it in again before the deadline.')) ?>"
+                              data-confirm-title="<?= e(l('Batalkan Pengumpulan?', 'Unsubmit Work?')) ?>"
+                              data-confirm-ok="<?= e(l('Ya, Batalkan', 'Yes, Unsubmit')) ?>"
+                              data-confirm-tone="danger">
                             <?= csrf_field() ?>
                             <input type="hidden" name="action" value="unsubmit">
                             <input type="hidden" name="assignment_id" value="<?= $asgId ?>">

@@ -7,9 +7,9 @@ require_once __DIR__ . '/../config/github_api.php';
 
 $user = require_role('asprak');
 $pdo = get_db();
+$asprakId = (int)$user['id'];
 $ghToken = (string)($_SESSION['github_access_token'] ?? '');
 
-// Ambil konfigurasi organisasi GitHub dari helper terpusat (config/env.php via config/github_api.php)
 $orgName = GITHUB_ORG_NAME;
 $orgToken = GITHUB_ORG_TOKEN;
 
@@ -28,13 +28,14 @@ foreach (['nim_nip', 'nim', 'npm'] as $candidate) {
 }
 $nimSelectExpr = $userNimCol ? "u.{$userNimCol} AS student_nim" : "'' AS student_nim";
 
-// Handle tombol Sinkronisasi Commit & Auto-Fork ke Organisasi
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sync_commit') {
-    verify_csrf();
-    $subId = (int)($_POST['submission_id'] ?? 0);
-
+/**
+ * Helper terpusat untuk mengambil 1 baris submission lengkap + metadata penamaan repo.
+ */
+function fetch_github_submission_row(PDO $pdo, int $subId, string $nimSelectExpr): ?array
+{
     $stmt = $pdo->prepare(
-        "SELECT s.id, s.repo_full_name, s.repo_url,
+        "SELECT s.id, s.assignment_id, s.repo_full_name, s.repo_url, s.org_repo_full_name, s.org_repo_url,
+                s.is_archived, s.archived_at, s.score, s.repo_last_commit_at, s.repo_submission_status,
                 a.title AS assignment_title, a.deadline,
                 m.meeting_no,
                 cl.class_name,
@@ -52,56 +53,307 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sync_
     );
     $stmt->execute([$subId]);
     $row = $stmt->fetch();
+    return is_array($row) ? $row : null;
+}
 
-    if ($row && !empty($row['repo_full_name']) && str_contains((string)$row['repo_full_name'], '/')) {
-        [$owner, $repo] = explode('/', (string)$row['repo_full_name'], 2);
-        $latest = getRepoLatestCommit($owner, $repo, $ghToken !== '' ? $ghToken : null);
+/**
+ * Helper terpusat untuk sinkronisasi commit & auto-fork 1 submission + mencatat ke sync_logs.
+ */
+function run_submission_sync(
+    PDO $pdo,
+    array $row,
+    int $triggeredBy,
+    string $actionType,
+    string $orgName,
+    string $orgToken,
+    string $ghToken
+): array {
+    $subId = (int)$row['id'];
+    $fullName = trim((string)($row['repo_full_name'] ?? ''));
+    if ($fullName === '' || !str_contains($fullName, '/')) {
+        log_sync_event($pdo, $subId, $triggeredBy, $actionType, 0, 0, 'failed', 'Format repo_full_name tidak valid.');
+        return ['ok' => false, 'message' => l('Format nama repository tidak valid.', 'Invalid repository name format.')];
+    }
 
-        if (!$latest['error'] && !empty($latest['date'])) {
-            $commitTs = strtotime((string)$latest['date']);
-            $deadlineTs = !empty($row['deadline']) ? strtotime((string)$row['deadline']) : false;
-            $status = 'no_deadline';
-            if ($deadlineTs !== false && $commitTs !== false) {
-                $status = ($commitTs <= $deadlineTs) ? 'on_time' : 'late';
-            }
-            $formattedDate = $commitTs ? date('Y-m-d H:i:s', $commitTs) : (string)$latest['date'];
+    [$owner, $repo] = explode('/', $fullName, 2);
+    $latest = getRepoLatestCommit($owner, $repo, $ghToken !== '' ? $ghToken : null);
+    $totalMs = (int)($latest['duration_ms'] ?? 0);
+    $httpCode = (int)($latest['code'] ?? 0);
 
-            $pdo->prepare(
-                'UPDATE assignment_submissions
-                 SET repo_last_commit_at = ?, repo_submission_status = ?
-                 WHERE id = ?'
-            )->execute([$formattedDate, $status, $subId]);
+    if (!empty($latest['error']) || empty($latest['date'])) {
+        $errMsg = (string)($latest['msg'] ?? 'Unknown error');
+        log_sync_event($pdo, $subId, $triggeredBy, $actionType, $httpCode, $totalMs, 'failed', 'Commit fetch failed: ' . $errMsg);
+        return ['ok' => false, 'duration_ms' => $totalMs, 'message' => l('Gagal mengambil commit: ', 'Failed to fetch commit: ') . $errMsg];
+    }
 
-            $msg = l('Commit terakhir berhasil disinkronisasi dari GitHub.', 'Latest commit synced from GitHub.');
+    $commitTs = strtotime((string)$latest['date']);
+    $deadlineTs = !empty($row['deadline']) ? strtotime((string)$row['deadline']) : false;
+    $status = 'no_deadline';
+    if ($deadlineTs !== false && $commitTs !== false) {
+        $status = ($commitTs <= $deadlineTs) ? 'on_time' : 'late';
+    }
+    $formattedDate = $commitTs ? date('Y-m-d H:i:s', $commitTs) : (string)$latest['date'];
 
-            // Bangun nama repositori seragam untuk arsip auto-fork di organisasi
-            $customForkName = buildSimlabForkRepoName($row);
+    $pdo->prepare(
+        'UPDATE assignment_submissions
+         SET repo_last_commit_at = ?, repo_submission_status = ?
+         WHERE id = ?'
+    )->execute([$formattedDate, $status, $subId]);
 
-            // Otomatis fork repo mahasiswa ke organisasi simlab-informatika
-            if ($orgToken === '') {
-                $msg .= ' ' . l('Info fork: GITHUB_ORG_TOKEN kosong/belum terbaca dari .env.', 'Fork info: GITHUB_ORG_TOKEN is empty.');
-            } elseif (strtolower($owner) !== strtolower($orgName)) {
-                $forkRes = forkRepoToOrg($owner, $repo, $orgName, $orgToken, $customForkName);
-                if (!empty($forkRes['success'])) {
-                    $savedName = (string)($forkRes['repo_name'] ?? $customForkName);
-                    $msg .= ' ' . l("Repo berhasil diarsipkan ke {$orgName}/{$savedName}.", "Repo archived to {$orgName}/{$savedName}.");
-                } else {
-                    $msg .= ' ' . l('Info fork: ', 'Fork info: ') . ($forkRes['message'] ?? 'Gagal') . " (target: {$customForkName})";
-                }
-            }
+    $msg = l('Commit terakhir berhasil disinkronisasi dari GitHub.', 'Latest commit synced from GitHub.');
+    $customForkName = buildSimlabForkRepoName($row);
+    $orgRepoFull = (string)($row['org_repo_full_name'] ?? '');
+    $orgRepoUrl = (string)($row['org_repo_url'] ?? '');
 
-            set_flash('success', $msg);
+    if ($orgToken === '') {
+        $msg .= ' ' . l('Info fork: GITHUB_ORG_TOKEN kosong.', 'Fork info: GITHUB_ORG_TOKEN is empty.');
+    } elseif (strtolower($owner) !== strtolower($orgName)) {
+        $forkRes = forkRepoToOrg($owner, $repo, $orgName, $orgToken, $customForkName);
+        $totalMs += (int)($forkRes['duration_ms'] ?? 0);
+        if (!empty($forkRes['code'])) {
+            $httpCode = (int)$forkRes['code'];
+        }
+        if (!empty($forkRes['success'])) {
+            $orgRepoFull = (string)($forkRes['full_name'] ?? "{$orgName}/{$customForkName}");
+            $orgRepoUrl = (string)($forkRes['html_url'] ?? "https://github.com/{$orgRepoFull}");
+            $pdo->prepare('UPDATE assignment_submissions SET org_repo_full_name = ?, org_repo_url = ? WHERE id = ?')
+                ->execute([$orgRepoFull, $orgRepoUrl, $subId]);
+            $msg .= ' ' . l("Diarsipkan ke {$orgRepoFull}.", "Archived to {$orgRepoFull}.");
         } else {
-            set_flash('error', l('Gagal mengambil commit: ', 'Failed to fetch commit: ') . ($latest['msg'] ?? 'Unknown error'));
+            $msg .= ' ' . l('Info fork: ', 'Fork info: ') . (string)($forkRes['message'] ?? 'Gagal');
         }
     }
-    redirect('asprak/github_monitor.php');
+
+    log_sync_event($pdo, $subId, $triggeredBy, $actionType, $httpCode, $totalMs, 'success', "{$fullName} ({$status}) - {$msg}");
+
+    return [
+        'ok'                 => true,
+        'submission_id'      => $subId,
+        'last_commit_at'     => $formattedDate,
+        'submission_status'  => $status,
+        'status_badge_html'  => repo_status_badge($status),
+        'org_repo_full_name' => $orgRepoFull,
+        'org_repo_url'       => $orgRepoUrl,
+        'duration_ms'        => $totalMs,
+        'message'            => $msg,
+    ];
+}
+
+// ==================== EXPORT CSV (UTF-8 BOM untuk Microsoft Excel) ====================
+if (($_GET['export'] ?? '') === 'csv') {
+    $csvRows = $pdo->query(
+        "SELECT {$nimSelectExpr}, u.name AS student_name, cl.class_name,
+                co.code AS course_code, co.name AS course_name,
+                a.title AS assignment_title,
+                s.repo_url, s.org_repo_url, s.repo_last_commit_at,
+                s.repo_submission_status, s.score
+         FROM assignment_submissions s
+         INNER JOIN users u ON u.id = s.praktikan_id
+         INNER JOIN assignments a ON a.id = s.assignment_id
+         INNER JOIN classes cl ON cl.id = a.class_id
+         INNER JOIN courses co ON co.id = cl.course_id
+         WHERE s.repo_url IS NOT NULL AND s.repo_url != ''
+         ORDER BY co.code ASC, cl.class_name ASC, a.id ASC, u.name ASC"
+    )->fetchAll();
+
+    $filename = 'rekap_github_simlab_' . date('Ymd_His') . '.csv';
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+
+    $out = fopen('php://output', 'w');
+    if ($out !== false) {
+        // UTF-8 BOM agar Excel langsung membaca karakter & kolom dengan rapi
+        fwrite($out, "\xEF\xBB\xBF");
+        fputcsv($out, [
+            'NIM/NPM',
+            'Nama Mahasiswa',
+            'Kelas',
+            'Mata Kuliah',
+            'Judul Tugas',
+            'Link Repo Asli',
+            'Link Repo Arsip Org',
+            'Waktu Commit Terakhir',
+            'Status Ketepatan',
+            'Nilai',
+        ]);
+        foreach ($csvRows as $r) {
+            $statusLabel = match ((string)($r['repo_submission_status'] ?? '')) {
+                'on_time'     => 'On Time',
+                'late'        => 'Late',
+                'no_deadline' => 'No Deadline',
+                default       => '-',
+            };
+            fputcsv($out, [
+                (string)($r['student_nim'] ?? ''),
+                (string)($r['student_name'] ?? ''),
+                (string)($r['class_name'] ?? ''),
+                trim((string)($r['course_code'] ?? '') . ' - ' . (string)($r['course_name'] ?? '')),
+                (string)($r['assignment_title'] ?? ''),
+                (string)($r['repo_url'] ?? ''),
+                (string)($r['org_repo_url'] ?? ''),
+                (string)($r['repo_last_commit_at'] ?? ''),
+                $statusLabel,
+                $r['score'] !== null ? number_format((float)$r['score'], 2) : '',
+            ]);
+        }
+        fclose($out);
+    }
+    exit;
+}
+
+// ==================== POST HANDLERS (SINGLE, BATCH AJAX, ARCHIVE, SIMILARITY) ====================
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
+    $action = (string)($_POST['action'] ?? '');
+
+    // 1. Sinkronisasi 1 Repo (Form biasa)
+    if ($action === 'sync_commit') {
+        $subId = (int)($_POST['submission_id'] ?? 0);
+        $row = fetch_github_submission_row($pdo, $subId, $nimSelectExpr);
+        if ($row) {
+            $res = run_submission_sync($pdo, $row, $asprakId, 'single_sync', $orgName, $orgToken, $ghToken);
+            set_flash($res['ok'] ? 'success' : 'error', $res['message']);
+        }
+        redirect('asprak/github_monitor.php');
+    }
+
+    // 2. Sinkronisasi 1 Repo via AJAX (untuk Batch Sync berurutan)
+    if ($action === 'sync_single_ajax') {
+        header('Content-Type: application/json; charset=UTF-8');
+        $subId = (int)($_POST['submission_id'] ?? 0);
+        $row = fetch_github_submission_row($pdo, $subId, $nimSelectExpr);
+        if (!$row) {
+            echo json_encode(['ok' => false, 'message' => 'Submission tidak ditemukan.']);
+            exit;
+        }
+        echo json_encode(run_submission_sync($pdo, $row, $asprakId, 'batch_sync', $orgName, $orgToken, $ghToken));
+        exit;
+    }
+
+    // 3. Arsip Permanen (Read-Only Freeze) Repo Fork di Organisasi
+    if ($action === 'archive_repo') {
+        $subId = (int)($_POST['submission_id'] ?? 0);
+        $row = fetch_github_submission_row($pdo, $subId, $nimSelectExpr);
+        if (!$row) {
+            set_flash('error', l('Submission tidak ditemukan.', 'Submission not found.'));
+            redirect('asprak/github_monitor.php');
+        }
+        if ($orgToken === '') {
+            log_sync_event($pdo, $subId, $asprakId, 'archive', 0, 0, 'failed', 'GITHUB_ORG_TOKEN kosong');
+            set_flash('error', l('GITHUB_ORG_TOKEN belum diset di file .env.', 'GITHUB_ORG_TOKEN is missing in .env.'));
+            redirect('asprak/github_monitor.php');
+        }
+
+        $totalMs = 0;
+        $targetOrg = $orgName;
+        $targetRepo = '';
+        $orgRepoFull = trim((string)($row['org_repo_full_name'] ?? ''));
+
+        if ($orgRepoFull !== '' && str_contains($orgRepoFull, '/')) {
+            [$targetOrg, $targetRepo] = explode('/', $orgRepoFull, 2);
+        } elseif (!empty($row['repo_full_name']) && str_contains((string)$row['repo_full_name'], '/')) {
+            [$owner, $repo] = explode('/', (string)$row['repo_full_name'], 2);
+            if (strtolower($owner) === strtolower($orgName)) {
+                $targetRepo = $repo;
+            } else {
+                // Pastikan sudah di-fork ke organisasi terlebih dahulu sebelum diarsipkan
+                $customName = buildSimlabForkRepoName($row);
+                $forkRes = forkRepoToOrg($owner, $repo, $orgName, $orgToken, $customName);
+                $totalMs += (int)($forkRes['duration_ms'] ?? 0);
+                if (!empty($forkRes['success'])) {
+                    $targetRepo = (string)($forkRes['repo_name'] ?? $customName);
+                    $orgRepoFull = (string)($forkRes['full_name'] ?? "{$orgName}/{$targetRepo}");
+                    $pdo->prepare('UPDATE assignment_submissions SET org_repo_full_name = ?, org_repo_url = ? WHERE id = ?')
+                        ->execute([$orgRepoFull, (string)($forkRes['html_url'] ?? "https://github.com/{$orgRepoFull}"), $subId]);
+                } else {
+                    $targetRepo = $customName;
+                }
+            }
+        }
+
+        if ($targetRepo === '') {
+            log_sync_event($pdo, $subId, $asprakId, 'archive', 0, $totalMs, 'failed', 'Nama repo arsip tidak dapat ditentukan.');
+            set_flash('error', l('Gagal menentukan nama repository di organisasi.', 'Unable to determine organization repository name.'));
+            redirect('asprak/github_monitor.php');
+        }
+
+        $archRes = archiveOrgRepo($targetOrg, $targetRepo, $orgToken);
+        $totalMs += (int)($archRes['duration_ms'] ?? 0);
+        if (!empty($archRes['success'])) {
+            $pdo->prepare(
+                'UPDATE assignment_submissions
+                 SET org_repo_full_name = ?, org_repo_url = ?, is_archived = 1, archived_at = datetime("now", "localtime")
+                 WHERE id = ?'
+            )->execute([
+                (string)$archRes['full_name'],
+                (string)$archRes['html_url'],
+                $subId,
+            ]);
+            log_sync_event($pdo, $subId, $asprakId, 'archive', (int)($archRes['code'] ?? 200), $totalMs, 'success', (string)$archRes['message']);
+            set_flash('success', (string)$archRes['message']);
+        } else {
+            log_sync_event($pdo, $subId, $asprakId, 'archive', (int)($archRes['code'] ?? 0), $totalMs, 'failed', (string)$archRes['message']);
+            set_flash('error', (string)$archRes['message']);
+        }
+        redirect('asprak/github_monitor.php');
+    }
+
+    // 4. Deteksi Kemiripan Kode Dasar antar 2 repo mahasiswa pada tugas yang sama (AJAX JSON)
+    if ($action === 'check_similarity') {
+        header('Content-Type: application/json; charset=UTF-8');
+        $subAId = (int)($_POST['sub_a_id'] ?? 0);
+        $subBId = (int)($_POST['sub_b_id'] ?? 0);
+        if ($subAId <= 0 || $subBId <= 0 || $subAId === $subBId) {
+            echo json_encode(['ok' => false, 'message' => l('Pilih dua repositori mahasiswa yang berbeda.', 'Select two different student repositories.')]);
+            exit;
+        }
+        $rowA = fetch_github_submission_row($pdo, $subAId, $nimSelectExpr);
+        $rowB = fetch_github_submission_row($pdo, $subBId, $nimSelectExpr);
+        if (!$rowA || !$rowB) {
+            echo json_encode(['ok' => false, 'message' => l('Salah satu submission tidak ditemukan.', 'One of the submissions was not found.')]);
+            exit;
+        }
+        if (empty($rowA['repo_full_name']) || !str_contains((string)$rowA['repo_full_name'], '/') || empty($rowB['repo_full_name']) || !str_contains((string)$rowB['repo_full_name'], '/')) {
+            echo json_encode(['ok' => false, 'message' => l('Kedua submission harus memiliki repository GitHub yang valid.', 'Both submissions must have valid GitHub repositories.')]);
+            exit;
+        }
+
+        $apiTok = $orgToken !== '' ? $orgToken : ($ghToken !== '' ? $ghToken : null);
+        [$ownerA, $repoA] = explode('/', (string)$rowA['repo_full_name'], 2);
+        [$ownerB, $repoB] = explode('/', (string)$rowB['repo_full_name'], 2);
+
+        $snapA = getRepoSimilaritySnapshot($ownerA, $repoA, $apiTok);
+        if (!empty($snapA['error'])) {
+            echo json_encode(['ok' => false, 'message' => "Repo A ({$rowA['repo_full_name']}): " . $snapA['message']]);
+            exit;
+        }
+        $snapB = getRepoSimilaritySnapshot($ownerB, $repoB, $apiTok);
+        if (!empty($snapB['error'])) {
+            echo json_encode(['ok' => false, 'message' => "Repo B ({$rowB['repo_full_name']}): " . $snapB['message']]);
+            exit;
+        }
+
+        $sim = computeCodeSimilarity($snapA, $snapB);
+        echo json_encode([
+            'ok'          => true,
+            'repo_a'      => $rowA['student_name'] . ' (' . $rowA['repo_full_name'] . ')',
+            'repo_b'      => $rowB['student_name'] . ' (' . $rowB['repo_full_name'] . ')',
+            'sampled_a'   => $snapA['sampled'],
+            'sampled_b'   => $snapB['sampled'],
+            'duration_ms' => $snapA['duration_ms'] + $snapB['duration_ms'],
+            'similarity'  => $sim,
+        ]);
+        exit;
+    }
 }
 
 // Ambil semua pengumpulan tugas yang menggunakan repo GitHub
 $submissions = $pdo->query(
-    "SELECT s.id, s.repo_url, s.repo_full_name, s.repo_last_commit_at, s.repo_commit_count,
-            s.repo_submission_status, s.submitted_at, s.score, s.status,
+    "SELECT s.id, s.assignment_id, s.repo_url, s.repo_full_name, s.repo_last_commit_at, s.repo_commit_count,
+            s.repo_submission_status, s.org_repo_full_name, s.org_repo_url, s.is_archived, s.archived_at,
+            s.submitted_at, s.score, s.status,
             u.name AS student_name, u.github_username, {$nimSelectExpr},
             a.title AS assignment_title, a.deadline,
             m.meeting_no,
@@ -118,12 +370,39 @@ $submissions = $pdo->query(
      ORDER BY s.submitted_at DESC"
 )->fetchAll();
 
+// Statistik Performa Sinkronisasi dari tabel sync_logs (Evaluasi Penelitian / Metopen)
+$logStats = $pdo->query(
+    "SELECT
+        COUNT(*) AS total_logs,
+        COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) AS total_success,
+        COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS total_failed,
+        COALESCE(ROUND(AVG(duration_ms)), 0) AS avg_ms
+     FROM sync_logs"
+)->fetch() ?: ['total_logs' => 0, 'total_success' => 0, 'total_failed' => 0, 'avg_ms' => 0];
+
+$recentLogs = $pdo->query(
+    "SELECT l.*, u.name AS actor_name
+     FROM sync_logs l
+     LEFT JOIN users u ON u.id = l.triggered_by
+     ORDER BY l.id DESC LIMIT 6"
+)->fetchAll();
+
+// Data untuk modal Similarity Check
+$similarityChoices = [];
+foreach ($submissions as $s) {
+    $similarityChoices[] = [
+        'id'               => (int)$s['id'],
+        'assignment_id'    => (int)$s['assignment_id'],
+        'assignment_label' => $s['course_code'] . ' — ' . $s['assignment_title'],
+        'label'            => $s['student_name'] . ' (' . ($s['repo_full_name'] ?: $s['repo_url']) . ')',
+    ];
+}
+
 // Ambil daftar semua repo di dalam GitHub Organization
 $apiTokenForOrg = $orgToken !== '' ? $orgToken : ($ghToken !== '' ? $ghToken : null);
 $orgReposRes = ($orgName !== '') ? getOrgRepos($orgName, $apiTokenForOrg) : ['error' => true, 'data' => []];
 $orgRepos = empty($orgReposRes['error']) && is_array($orgReposRes['data']) ? $orgReposRes['data'] : [];
 
-// Peta visibilitas repo dari org untuk membantu filter di tabel rekap
 $orgVisMap = [];
 foreach ($orgRepos as $r) {
     $fn = strtolower((string)($r['full_name'] ?? ''));
@@ -131,6 +410,8 @@ foreach ($orgRepos as $r) {
         $orgVisMap[$fn] = !empty($r['private']) ? 'private' : 'public';
     }
 }
+
+$csrfToken = csrf_token();
 
 render_header(
     l('Monitor GitHub', 'GitHub Monitor'),
@@ -142,9 +423,34 @@ render_header(
 
 <div class="mb-3 flex items-center justify-between flex-wrap gap-2">
     <a href="<?= e(app_url('asprak/dashboard.php')) ?>" class="btn btn-outline btn-sm">&larr; <?= e(l('Kembali ke Dashboard', 'Back to Dashboard')) ?></a>
-    <a href="https://github.com/<?= e($orgName) ?>" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
-        <?= render_svg_icon('github') ?> <?= e(l('Buka Organisasi', 'Open Organization')) ?>: <?= e($orgName) ?>
-    </a>
+    <div class="flex gap-2 flex-wrap">
+        <button type="button" class="btn btn-outline btn-sm" onclick="openSimilarityModal()">
+            <?= e(l('Cek Kemiripan Kode', 'Similarity Check')) ?>
+        </button>
+        <a href="https://github.com/<?= e($orgName) ?>" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+            <?= render_svg_icon('github') ?> <?= e(l('Buka Organisasi', 'Open Organization')) ?>: <?= e($orgName) ?>
+        </a>
+    </div>
+</div>
+
+<!-- RINGKASAN STATISTIK PERFORMA SINKRONISASI (sync_logs / Metopen) -->
+<div class="sync-stats-grid">
+    <div class="sync-stat-tile">
+        <div class="sst-label"><?= e(l('Total Aktivitas Sync', 'Total Sync Events')) ?></div>
+        <div class="sst-val"><?= (int)$logStats['total_logs'] ?></div>
+    </div>
+    <div class="sync-stat-tile ok">
+        <div class="sst-label"><?= e(l('Sinkronisasi Sukses', 'Successful Syncs')) ?></div>
+        <div class="sst-val"><?= (int)$logStats['total_success'] ?></div>
+    </div>
+    <div class="sync-stat-tile fail">
+        <div class="sst-label"><?= e(l('Sinkronisasi Gagal', 'Failed Syncs')) ?></div>
+        <div class="sst-val"><?= (int)$logStats['total_failed'] ?></div>
+    </div>
+    <div class="sync-stat-tile">
+        <div class="sst-label"><?= e(l('Rata-rata Respons API', 'Avg. API Latency')) ?></div>
+        <div class="sst-val"><?= (int)$logStats['avg_ms'] ?> <span class="text-xs text-muted">ms</span></div>
+    </div>
 </div>
 
 <!-- TABEL 1: REKAP PENGUMPULAN REPO MAHASISWA -->
@@ -152,9 +458,36 @@ render_header(
     <div class="card-header">
         <div>
             <h3><?= e(l('Rekap Tugas GitHub Mahasiswa', 'Student GitHub Submissions')) ?></h3>
-            <p><?= e(l('Klik Sinkronisasi untuk mengecek commit terakhir & mengarsipkan repo dengan penamaan otomatis ke organisasi.', 'Click Sync to check the latest commit & archive the repo with standardized naming to the organization.')) ?></p>
+            <p><?= e(l('Sinkronisasi commit, auto-fork seragam, arsip permanen read-only, dan export CSV Excel.', 'Sync commits, standardized auto-fork, read-only permanent archive, and Excel CSV export.')) ?></p>
         </div>
-        <span class="badge badge-info" id="subRepoCountBadge"><?= count($submissions) ?> Repo</span>
+        <div class="flex items-center gap-2 flex-wrap">
+            <span class="badge badge-info" id="subRepoCountBadge"><?= count($submissions) ?> Repo</span>
+            <a href="<?= e(app_url('asprak/github_monitor.php?export=csv')) ?>" class="btn btn-outline btn-sm">
+                &#8681; <?= e(l('Export CSV', 'Export CSV')) ?>
+            </a>
+            <?php if (!empty($submissions)): ?>
+                <button
+                    type="button"
+                    id="batchSyncBtn"
+                    class="btn btn-accent btn-sm"
+                    onclick="confirmBatchSync()"
+                >
+                    &#8635; <?= e(l('Sinkronisasi Semua', 'Sync All')) ?>
+                </button>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- Progress Bar Batch Sync -->
+    <div id="batchSyncProgress" class="batch-progress-box" style="display:none;">
+        <div class="flex items-center justify-between gap-2 text-sm">
+            <strong id="batchProgressLabel" style="color:var(--brand-navy);">Menyiapkan sinkronisasi...</strong>
+            <span class="mono text-xs" id="batchProgressCounter">0 / 0</span>
+        </div>
+        <div class="batch-progress-track">
+            <div class="batch-progress-fill" id="batchProgressFill"></div>
+        </div>
+        <div class="text-xs text-muted" id="batchProgressDetail"></div>
     </div>
 
     <!-- GitHub-Style Live Search & Visibility Filter -->
@@ -214,7 +547,7 @@ render_header(
                                 $previewForkName,
                             ])));
                         ?>
-                        <tr data-repo-row="sub" data-visibility="<?= e($vis) ?>" data-search="<?= e($searchBlob) ?>">
+                        <tr data-repo-row="sub" data-sub-id="<?= (int)$s['id'] ?>" data-repo-name="<?= e($s['repo_full_name'] ?: $s['repo_url']) ?>" data-visibility="<?= e($vis) ?>" data-search="<?= e($searchBlob) ?>">
                             <td>
                                 <div class="font-bold"><?= e($s['student_name']) ?></div>
                                 <div class="text-xs text-muted">
@@ -232,20 +565,45 @@ render_header(
                                     <span><?= e($s['repo_full_name'] ?: $s['repo_url']) ?></span>
                                 </a>
                                 <div class="text-xs text-muted mono mt-1" title="<?= e(l('Target nama arsip fork otomatis', 'Target auto-fork archive name')) ?>">
-                                    &rarr; <?= e($previewForkName) ?>
+                                    <?php if (!empty($s['org_repo_url'])): ?>
+                                        <a href="<?= e($s['org_repo_url']) ?>" target="_blank" rel="noopener" style="color:var(--accent);">&rarr; <?= e($s['org_repo_full_name'] ?: $previewForkName) ?></a>
+                                    <?php else: ?>
+                                        &rarr; <?= e($previewForkName) ?>
+                                    <?php endif; ?>
                                 </div>
                             </td>
-                            <td class="mono text-xs"><?= e($s['repo_last_commit_at'] ?: '-') ?></td>
-                            <td><?= repo_status_badge($s['repo_submission_status'] ?? null) ?></td>
+                            <td class="mono text-xs" data-cell-commit><?= e($s['repo_last_commit_at'] ?: '-') ?></td>
+                            <td data-cell-status>
+                                <?= repo_status_badge($s['repo_submission_status'] ?? null) ?>
+                                <?php if ((int)($s['is_archived'] ?? 0) === 1): ?>
+                                    <div class="mt-1"><span class="badge badge-neutral"><?= render_svg_icon('lock') ?> <?= e(l('Diarsipkan', 'Archived')) ?></span></div>
+                                <?php endif; ?>
+                            </td>
                             <td>
-                                <form method="POST" style="display:inline;">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="action" value="sync_commit">
-                                    <input type="hidden" name="submission_id" value="<?= (int)$s['id'] ?>">
-                                    <button type="submit" class="btn btn-outline btn-sm">
-                                        &#8635; <?= e(l('Sinkronisasi', 'Sync')) ?>
-                                    </button>
-                                </form>
+                                <div class="flex gap-2 flex-wrap">
+                                    <form method="POST" style="display:inline;">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="action" value="sync_commit">
+                                        <input type="hidden" name="submission_id" value="<?= (int)$s['id'] ?>">
+                                        <button type="submit" class="btn btn-outline btn-sm">
+                                            &#8635; <?= e(l('Sinkronisasi', 'Sync')) ?>
+                                        </button>
+                                    </form>
+                                    <?php if ((int)($s['is_archived'] ?? 0) !== 1): ?>
+                                        <form method="POST" style="display:inline;"
+                                              data-confirm="<?= e(l('Arsipkan permanen repo fork untuk ' . $s['student_name'] . ' di organisasi ' . $orgName . '? Setelah diarsipkan, repo menjadi read-only sebagai bukti otentik penilaian.', 'Permanently archive the forked repo for ' . $s['student_name'] . ' in ' . $orgName . '? It will become read-only as permanent grading evidence.')) ?>"
+                                              data-confirm-title="<?= e(l('Arsipkan Permanen Repo?', 'Freeze & Archive Repo?')) ?>"
+                                              data-confirm-ok="<?= e(l('Ya, Arsipkan', 'Yes, Archive')) ?>"
+                                              data-confirm-tone="danger">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="archive_repo">
+                                            <input type="hidden" name="submission_id" value="<?= (int)$s['id'] ?>">
+                                            <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger-border);">
+                                                <?= render_svg_icon('lock') ?> <?= e(l('Arsipkan', 'Archive')) ?>
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -259,7 +617,7 @@ render_header(
 </div>
 
 <!-- TABEL 2: SEMUA REPOSITORI DI DALAM ORGANIZATION -->
-<div class="card">
+<div class="card mb-4">
     <div class="card-header">
         <div>
             <h3><?= e(l('Semua Repositori di Organisasi', 'All Repositories in Organization')) ?>: <code><?= e($orgName) ?></code></h3>
@@ -268,7 +626,6 @@ render_header(
         <span class="badge badge-neutral" id="orgRepoCountBadge"><?= count($orgRepos) ?> Repo</span>
     </div>
 
-    <!-- GitHub-Style Live Search & Visibility Filter -->
     <div class="gh-filter-bar">
         <div class="gh-search-wrap">
             <span class="gh-search-icon" aria-hidden="true">
@@ -313,6 +670,7 @@ render_header(
                     <?php foreach ($orgRepos as $r): ?>
                         <?php
                             $isPrivate = !empty($r['private']);
+                            $isArch = !empty($r['archived']);
                             $vis = $isPrivate ? 'private' : 'public';
                             $rFull = (string)($r['full_name'] ?? '');
                             $rName = (string)($r['name'] ?? '');
@@ -320,7 +678,12 @@ render_header(
                             $rSearch = strtolower(trim($rFull . ' ' . $rName . ' ' . $rLang . ' ' . $vis));
                         ?>
                         <tr data-repo-row="org" data-visibility="<?= e($vis) ?>" data-search="<?= e($rSearch) ?>">
-                            <td class="font-bold"><?= e($rFull !== '' ? $rFull : '-') ?></td>
+                            <td class="font-bold">
+                                <?= e($rFull !== '' ? $rFull : '-') ?>
+                                <?php if ($isArch): ?>
+                                    <span class="badge badge-neutral" style="margin-left:6px;"><?= e(l('Archived', 'Archived')) ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td>
                                 <span class="badge <?= $isPrivate ? 'badge-warning' : 'badge-success' ?>">
                                     <?= $isPrivate ? 'Private' : 'Public' ?>
@@ -344,8 +707,94 @@ render_header(
     </div>
 </div>
 
+<!-- TABEL 3: LOG PERFORMA SINKRONISASI TERBARU (sync_logs) -->
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Log Performa Sinkronisasi Terbaru', 'Recent Sync Performance Logs')) ?></h3>
+            <p><?= e(l('Rekam latensi API GitHub, webhook real-time, dan arsip repo untuk evaluasi penelitian (Metopen).', 'Recorded GitHub API latency, real-time webhooks, and archive events for research evaluation.')) ?></p>
+        </div>
+        <span class="badge badge-neutral">sync_logs</span>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th><?= e(l('Waktu', 'Time')) ?></th>
+                    <th><?= e(l('Jenis Aksi', 'Action')) ?></th>
+                    <th>HTTP</th>
+                    <th><?= e(l('Durasi', 'Latency')) ?></th>
+                    <th><?= e(l('Status', 'Status')) ?></th>
+                    <th><?= e(l('Catatan', 'Message')) ?></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if (!$recentLogs): ?>
+                    <tr><td colspan="6" class="empty-state"><?= e(l('Belum ada riwayat sinkronisasi tercatat.', 'No sync logs recorded yet.')) ?></td></tr>
+                <?php else: ?>
+                    <?php foreach ($recentLogs as $lg): ?>
+                        <tr>
+                            <td class="mono text-xs"><?= e($lg['created_at']) ?></td>
+                            <td><span class="badge badge-info"><?= e($lg['action_type']) ?></span></td>
+                            <td class="mono text-xs"><?= $lg['http_status'] !== null ? (int)$lg['http_status'] : '-' ?></td>
+                            <td class="mono text-xs"><?= (int)$lg['duration_ms'] ?> ms</td>
+                            <td>
+                                <span class="badge <?= $lg['status'] === 'success' ? 'badge-success' : 'badge-danger' ?>">
+                                    <?= e($lg['status']) ?>
+                                </span>
+                            </td>
+                            <td class="text-xs text-muted"><?= e($lg['message']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- MODAL DETEKSI KEMIRIPAN KODE (CODE SIMILARITY CHECK) -->
+<div class="modal-backdrop no-print" id="similarityModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeSimilarityModal()">
+    <div class="modal-panel sim-modal-panel">
+        <div class="modal-header">
+            <strong style="font-size:15px;color:var(--brand-navy);"><?= e(l('Deteksi Kemiripan Kode Dasar', 'Basic Code Similarity Check')) ?></strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="closeSimilarityModal()"><?= e(t('close')) ?></button>
+        </div>
+        <div class="card-body" style="text-align:left;">
+            <p class="text-xs text-muted mb-3">
+                <?= e(l('Bandingkan struktur file, README, dan sampel file kode utama antar dua repo mahasiswa pada tugas yang sama sebagai indikator awal koreksi Asprak.', 'Compare file structure, README, and primary code samples between two student repositories as an initial review indicator.')) ?>
+            </p>
+            <div class="form-group">
+                <label for="simRepoA"><?= e(l('Repository Mahasiswa A', 'Student Repository A')) ?></label>
+                <select id="simRepoA">
+                    <option value="">-- <?= e(l('Pilih repo A...', 'Select repo A...')) ?> --</option>
+                    <?php foreach ($similarityChoices as $ch): ?>
+                        <option value="<?= (int)$ch['id'] ?>">[<?= e($ch['assignment_label']) ?>] <?= e($ch['label']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="simRepoB"><?= e(l('Repository Mahasiswa B', 'Student Repository B')) ?></label>
+                <select id="simRepoB">
+                    <option value="">-- <?= e(l('Pilih repo B...', 'Select repo B...')) ?> --</option>
+                    <?php foreach ($similarityChoices as $ch): ?>
+                        <option value="<?= (int)$ch['id'] ?>">[<?= e($ch['assignment_label']) ?>] <?= e($ch['label']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <button type="button" id="runSimilarityBtn" class="btn btn-primary btn-block" onclick="runSimilarityCheck()">
+                <?= e(l('Analisis Kemiripan Sekarang', 'Run Similarity Check')) ?>
+            </button>
+
+            <div id="simResultBox" class="mt-4" style="display:none;"></div>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
+    var CSRF_TOKEN = <?= json_encode($csrfToken) ?>;
+    var POST_URL = <?= json_encode(app_url('asprak/github_monitor.php')) ?>;
+
     function setupLiveRepoFilter(opts) {
         var input = document.getElementById(opts.inputId);
         var clearBtn = document.getElementById(opts.clearId);
@@ -414,6 +863,155 @@ render_header(
         emptyId: 'orgEmptyFilterRow',
         rowKey: 'org'
     });
+
+    // ==================== BATCH SYNC (SEQUENTIAL QUEUE) ====================
+    window.confirmBatchSync = function () {
+        var rows = Array.prototype.slice.call(document.querySelectorAll('tr[data-sub-id]'));
+        if (!rows.length) return;
+        window.openConfirmModal({
+            title: 'Sinkronisasi Semua Repository?',
+            message: 'Sistem akan memproses ' + rows.length + ' repo secara berurutan (jeda aman agar terhindar dari rate-limit GitHub) sekaligus mencatat latensi ke sync_logs.',
+            okLabel: 'Ya, Sinkronisasi Semua',
+            tone: 'primary',
+            onConfirm: function () { runBatchSync(rows); }
+        });
+    };
+
+    async function runBatchSync(rows) {
+        var btn = document.getElementById('batchSyncBtn');
+        var box = document.getElementById('batchSyncProgress');
+        var label = document.getElementById('batchProgressLabel');
+        var counter = document.getElementById('batchProgressCounter');
+        var fill = document.getElementById('batchProgressFill');
+        var detail = document.getElementById('batchProgressDetail');
+
+        if (btn) { btn.disabled = true; btn.classList.add('is-loading'); }
+        if (box) box.style.display = 'block';
+
+        var okCount = 0;
+        var failCount = 0;
+        var total = rows.length;
+
+        for (var i = 0; i < total; i++) {
+            var row = rows[i];
+            var subId = row.getAttribute('data-sub-id');
+            var repoName = row.getAttribute('data-repo-name') || ('#' + subId);
+
+            if (label) label.textContent = 'Menyinkronkan ' + repoName + '...';
+            if (counter) counter.textContent = (i + 1) + ' / ' + total;
+            if (fill) fill.style.width = Math.round(((i + 0.3) / total) * 100) + '%';
+
+            try {
+                var fd = new FormData();
+                fd.append('csrf_token', CSRF_TOKEN);
+                fd.append('action', 'sync_single_ajax');
+                fd.append('submission_id', subId);
+
+                var resp = await fetch(POST_URL, { method: 'POST', body: fd });
+                var data = await resp.json();
+
+                if (data && data.ok) {
+                    okCount++;
+                    var cCell = row.querySelector('[data-cell-commit]');
+                    var sCell = row.querySelector('[data-cell-status]');
+                    if (cCell && data.last_commit_at) cCell.textContent = data.last_commit_at;
+                    if (sCell && data.status_badge_html) {
+                        var keepArch = sCell.querySelector('.badge-neutral');
+                        sCell.innerHTML = data.status_badge_html + (keepArch ? '<div class="mt-1">' + keepArch.outerHTML + '</div>' : '');
+                    }
+                    if (detail) detail.textContent = '✓ ' + repoName + ' (' + (data.duration_ms || 0) + ' ms)';
+                } else {
+                    failCount++;
+                    if (detail) detail.textContent = '✕ ' + repoName + ': ' + ((data && data.message) || 'Gagal');
+                }
+            } catch (err) {
+                failCount++;
+                if (detail) detail.textContent = '✕ ' + repoName + ': Kesalahan jaringan';
+            }
+
+            if (fill) fill.style.width = Math.round(((i + 1) / total) * 100) + '%';
+            if (i < total - 1) {
+                await new Promise(function (r) { setTimeout(r, 300); });
+            }
+        }
+
+        if (label) label.textContent = 'Sinkronisasi Massal Selesai — ' + okCount + ' sukses, ' + failCount + ' gagal.';
+        if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
+    }
+
+    // ==================== CODE SIMILARITY CHECK MODAL ====================
+    window.openSimilarityModal = function () {
+        var modal = document.getElementById('similarityModal');
+        if (modal) modal.classList.add('open');
+    };
+
+    window.closeSimilarityModal = function () {
+        var modal = document.getElementById('similarityModal');
+        if (modal) modal.classList.remove('open');
+    };
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    window.runSimilarityCheck = async function () {
+        var aId = document.getElementById('simRepoA').value;
+        var bId = document.getElementById('simRepoB').value;
+        var btn = document.getElementById('runSimilarityBtn');
+        var box = document.getElementById('simResultBox');
+
+        if (!aId || !bId || aId === bId) {
+            window.openNoticeModal('Pilih dua repositori mahasiswa yang berbeda terlebih dahulu.');
+            return;
+        }
+
+        if (btn) { btn.disabled = true; btn.classList.add('is-loading'); }
+        if (box) { box.style.display = 'block'; box.innerHTML = '<div class="text-sm text-muted" style="text-align:center;">Mengambil sampel file & menghitung kemiripan...</div>'; }
+
+        try {
+            var fd = new FormData();
+            fd.append('csrf_token', CSRF_TOKEN);
+            fd.append('action', 'check_similarity');
+            fd.append('sub_a_id', aId);
+            fd.append('sub_b_id', bId);
+
+            var resp = await fetch(POST_URL, { method: 'POST', body: fd });
+            var data = await resp.json();
+
+            if (!data || !data.ok) {
+                box.innerHTML = '<div class="alert alert-error">' + escapeHtml((data && data.message) || 'Gagal menganalisis kemiripan.') + '</div>';
+            } else {
+                var sim = data.similarity;
+                var levelLabel = sim.level === 'high' ? 'Indikasi Kemiripan Tinggi' : (sim.level === 'medium' ? 'Kemiripan Sedang' : 'Kemiripan Rendah');
+                var sharedHtml = (sim.shared_files && sim.shared_files.length)
+                    ? sim.shared_files.map(function (f) { return '<code>' + escapeHtml(f) + '</code>'; }).join(', ')
+                    : '-';
+
+                box.innerHTML =
+                    '<div class="sim-score-card level-' + escapeHtml(sim.level) + '">' +
+                        '<div class="sim-score-num">' + sim.overall_pct + '%</div>' +
+                        '<div class="font-bold text-sm mt-1">' + levelLabel + '</div>' +
+                    '</div>' +
+                    '<div class="sim-metrics-grid">' +
+                        '<div class="sim-metric-box"><strong>' + sim.cosine_pct + '%</strong><span>Cosine Token</span></div>' +
+                        '<div class="sim-metric-box"><strong>' + sim.similar_pct + '%</strong><span>similar_text()</span></div>' +
+                        '<div class="sim-metric-box"><strong>' + sim.structure_pct + '%</strong><span>Struktur File</span></div>' +
+                    '</div>' +
+                    '<div class="text-xs text-muted" style="line-height:1.55;">' +
+                        '<div><strong>File sama:</strong> ' + sharedHtml + '</div>' +
+                        '<div><strong>Sampel A:</strong> ' + escapeHtml((data.sampled_a || []).join(', ') || '-') + '</div>' +
+                        '<div><strong>Sampel B:</strong> ' + escapeHtml((data.sampled_b || []).join(', ') || '-') + '</div>' +
+                        '<div class="mt-2"><em>Catatan: Skor ini adalah indikator awal berbasis token kata & struktur file root, bukan bukti final plagiarisme.</em> (' + (data.duration_ms || 0) + ' ms)</div>' +
+                    '</div>';
+            }
+        } catch (err) {
+            box.innerHTML = '<div class="alert alert-error">Terjadi kesalahan jaringan saat menghubungi server.</div>';
+        } finally {
+            if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
+        }
+    };
 })();
 </script>
 

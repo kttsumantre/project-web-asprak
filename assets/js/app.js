@@ -144,7 +144,7 @@
           var hasData = (hiddenInput && hiddenInput.value.length > 50) || (fileInput && fileInput.files && fileInput.files.length > 0);
           if (required && !hasData) {
             e.preventDefault();
-            alert(msg('alert_selfie', 'Mohon ambil foto wajah (selfie) terlebih dahulu sebelum mengirim absensi.'));
+            window.openNoticeModal(msg('alert_selfie', 'Mohon ambil foto wajah (selfie) terlebih dahulu sebelum mengirim absensi.'));
             widget.scrollIntoView({ behavior: 'smooth', block: 'center' });
           } else {
             stopStream();
@@ -248,7 +248,7 @@
           }
           if (isRequired && !hiddenInput.value) {
             e.preventDefault();
-            alert(msg('alert_sig', 'Mohon bubuhkan tanda tangan digital Anda terlebih dahulu pada kotak tanda tangan.'));
+            window.openNoticeModal(msg('alert_sig', 'Mohon bubuhkan tanda tangan digital Anda terlebih dahulu pada kotak tanda tangan.'));
             canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         });
@@ -386,6 +386,168 @@
     if (modal) modal.classList.remove('open');
   };
 
+  /* ==================== 6. GLOBAL CONFIRMATION & NOTICE MODAL ==================== */
+  var confirmCallback = null;
+  var cancelCallback = null;
+
+  window.openConfirmModal = function (opts) {
+    var modal = document.getElementById('simlabConfirmModal');
+    if (!modal) return;
+    var titleEl = document.getElementById('simlabConfirmTitle');
+    var msgEl = document.getElementById('simlabConfirmMessage');
+    var okBtn = document.getElementById('simlabConfirmOk');
+    var cancelBtn = document.getElementById('simlabConfirmCancel');
+    var iconEl = document.getElementById('simlabConfirmIcon');
+
+    var tone = (opts && opts.tone) ? opts.tone : 'danger';
+    var okClass = tone === 'danger' ? 'btn btn-danger' : (tone === 'warning' ? 'btn btn-warning' : 'btn btn-primary');
+
+    if (titleEl) titleEl.textContent = (opts && opts.title) || msg('confirm_title', 'Konfirmasi Aksi');
+    if (msgEl) msgEl.textContent = (opts && opts.message) || '';
+    if (okBtn) {
+      okBtn.textContent = (opts && opts.okLabel) || msg('confirm_ok', 'Ya, Lanjutkan');
+      okBtn.className = okClass;
+    }
+    if (cancelBtn) {
+      cancelBtn.textContent = (opts && opts.cancelLabel) || msg('confirm_cancel', 'Batal');
+      cancelBtn.style.display = (opts && opts.hideCancel) ? 'none' : '';
+    }
+    if (iconEl) {
+      iconEl.className = 'confirm-icon-circle tone-' + tone;
+    }
+
+    confirmCallback = (opts && typeof opts.onConfirm === 'function') ? opts.onConfirm : null;
+    cancelCallback = (opts && typeof opts.onCancel === 'function') ? opts.onCancel : null;
+    modal.classList.add('open');
+    if (okBtn) okBtn.focus();
+  };
+
+  window.openNoticeModal = function (text, title) {
+    window.openConfirmModal({
+      title: title || 'Perhatian',
+      message: text,
+      okLabel: msg('notice_ok', 'Mengerti'),
+      tone: 'primary',
+      hideCancel: true
+    });
+  };
+
+  window.closeConfirmModal = function (runCancel) {
+    var modal = document.getElementById('simlabConfirmModal');
+    if (modal) modal.classList.remove('open');
+    var cb = cancelCallback;
+    confirmCallback = null;
+    cancelCallback = null;
+    if (runCancel !== false && typeof cb === 'function') {
+      cb();
+    }
+  };
+
+  function initConfirmModalSystem() {
+    var okBtn = document.getElementById('simlabConfirmOk');
+    var cancelBtn = document.getElementById('simlabConfirmCancel');
+    if (okBtn) {
+      okBtn.addEventListener('click', function () {
+        var cb = confirmCallback;
+        confirmCallback = null;
+        cancelCallback = null;
+        var modal = document.getElementById('simlabConfirmModal');
+        if (modal) modal.classList.remove('open');
+        if (typeof cb === 'function') cb();
+      });
+    }
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', function () {
+        window.closeConfirmModal(true);
+      });
+    }
+
+    // Intercept links / buttons with data-confirm
+    document.addEventListener('click', function (e) {
+      var trigger = e.target.closest('a[data-confirm], button[data-confirm]');
+      if (!trigger || trigger.dataset.confirmBypass === '1') return;
+      if (trigger.tagName === 'BUTTON' && trigger.type === 'submit' && trigger.form && trigger.form.hasAttribute('data-confirm')) {
+        return; // handled by form submit listener below
+      }
+      e.preventDefault();
+      var message = trigger.getAttribute('data-confirm') || '';
+      var title = trigger.getAttribute('data-confirm-title') || '';
+      var okLabel = trigger.getAttribute('data-confirm-ok') || '';
+      var cancelLabel = trigger.getAttribute('data-confirm-cancel') || '';
+      var tone = trigger.getAttribute('data-confirm-tone') || 'danger';
+
+      window.openConfirmModal({
+        title: title,
+        message: message,
+        okLabel: okLabel,
+        cancelLabel: cancelLabel,
+        tone: tone,
+        onConfirm: function () {
+          if (trigger.tagName === 'A' && trigger.href) {
+            window.location.href = trigger.href;
+          } else if (trigger.form) {
+            trigger.dataset.confirmBypass = '1';
+            if (trigger.form.requestSubmit) {
+              trigger.form.requestSubmit(trigger);
+            } else {
+              trigger.form.submit();
+            }
+          }
+        }
+      });
+    });
+
+    // Intercept forms with data-confirm
+    document.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (!form || !form.hasAttribute || !form.hasAttribute('data-confirm')) return;
+      if (form.dataset.confirmBypass === '1') {
+        delete form.dataset.confirmBypass;
+        return;
+      }
+      e.preventDefault();
+      window.openConfirmModal({
+        title: form.getAttribute('data-confirm-title') || '',
+        message: form.getAttribute('data-confirm') || '',
+        okLabel: form.getAttribute('data-confirm-ok') || '',
+        cancelLabel: form.getAttribute('data-confirm-cancel') || '',
+        tone: form.getAttribute('data-confirm-tone') || 'danger',
+        onConfirm: function () {
+          form.dataset.confirmBypass = '1';
+          if (form.requestSubmit) {
+            form.requestSubmit();
+          } else {
+            form.submit();
+          }
+        }
+      });
+    });
+
+    // Intercept checkboxes with data-confirm-check (e.g., Lock assignment toggle)
+    document.addEventListener('change', function (e) {
+      var el = e.target;
+      if (!el || el.type !== 'checkbox' || !el.hasAttribute('data-confirm-check')) return;
+      if (!el.checked) return;
+      window.openConfirmModal({
+        title: el.getAttribute('data-confirm-title') || 'Kunci Pengumpulan?',
+        message: el.getAttribute('data-confirm-check') || '',
+        okLabel: el.getAttribute('data-confirm-ok') || 'Ya, Kunci',
+        cancelLabel: el.getAttribute('data-confirm-cancel') || '',
+        tone: el.getAttribute('data-confirm-tone') || 'warning',
+        onCancel: function () {
+          el.checked = false;
+        }
+      });
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        window.closeConfirmModal(true);
+        window.closeSigModal();
+      }
+    });
+  }
+
   window.dismissGuide = function (key) {
     try { localStorage.setItem('simlab_guide_' + key, 'hidden'); } catch (e) {}
     var el = document.querySelector('[data-guide-key="' + key + '"]');
@@ -456,6 +618,7 @@
     initGeolocationWidgets();
     initAttendanceReadiness();
     initCopyButtons();
+    initConfirmModalSystem();
     restoreGuideState();
   });
 })();

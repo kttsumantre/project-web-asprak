@@ -234,6 +234,10 @@ CREATE TABLE assignment_submissions (
     repo_last_commit_at VARCHAR(40) DEFAULT NULL,
     repo_commit_count INT DEFAULT NULL,
     repo_submission_status ENUM('on_time', 'late', 'no_deadline') DEFAULT NULL,
+    org_repo_full_name VARCHAR(180) DEFAULT NULL,
+    org_repo_url VARCHAR(255) DEFAULT NULL,
+    is_archived TINYINT(1) NOT NULL DEFAULT 0,
+    archived_at DATETIME DEFAULT NULL,
     student_note TEXT,
     is_late TINYINT(1) NOT NULL DEFAULT 0,
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -246,4 +250,18 @@ CREATE TABLE assignment_submissions (
     CONSTRAINT fk_asgsub_asg FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
     CONSTRAINT fk_asgsub_user FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
     CONSTRAINT fk_asgsub_grader FOREIGN KEY (graded_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE sync_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    submission_id INT DEFAULT NULL,
+    triggered_by INT DEFAULT NULL,
+    action_type ENUM('single_sync', 'batch_sync', 'webhook', 'archive') NOT NULL,
+    http_status INT DEFAULT NULL,
+    duration_ms INT NOT NULL DEFAULT 0,
+    status ENUM('success', 'failed') NOT NULL,
+    message TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_synclog_sub FOREIGN KEY (submission_id) REFERENCES assignment_submissions(id) ON DELETE SET NULL,
+    CONSTRAINT fk_synclog_user FOREIGN KEY (triggered_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;

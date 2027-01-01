@@ -257,6 +257,36 @@ SQL);
         }
     }
 
+    // Pastikan kolom arsip organisasi tersedia pada assignment_submissions
+    $asgSubColumns = [
+        'org_repo_full_name' => 'TEXT DEFAULT NULL',
+        'org_repo_url'       => 'TEXT DEFAULT NULL',
+        'is_archived'        => 'INTEGER NOT NULL DEFAULT 0',
+        'archived_at'        => 'TEXT DEFAULT NULL',
+    ];
+    foreach ($asgSubColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'assignment_submissions', $col)) {
+            $pdo->exec("ALTER TABLE assignment_submissions ADD COLUMN {$col} {$def}");
+        }
+    }
+
+    // Tabel logging performa sinkronisasi GitHub untuk evaluasi penelitian (Metopen)
+    $pdo->exec(<<<'SQL'
+    CREATE TABLE IF NOT EXISTS sync_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        submission_id INTEGER DEFAULT NULL,
+        triggered_by INTEGER DEFAULT NULL,
+        action_type TEXT NOT NULL CHECK(action_type IN ('single_sync', 'batch_sync', 'webhook', 'archive')),
+        http_status INTEGER DEFAULT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN ('success', 'failed')),
+        message TEXT DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (submission_id) REFERENCES assignment_submissions(id) ON DELETE SET NULL,
+        FOREIGN KEY (triggered_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+SQL);
+
     // Pastikan direktori bukti izin/sakit & lampiran tugas ada
     foreach ([__DIR__ . '/../uploads/proofs', __DIR__ . '/../uploads/assignments'] as $dirCheck) {
         if (!is_dir($dirCheck)) {
@@ -498,6 +528,10 @@ function initialize_sqlite_schema(PDO $pdo): void
         repo_last_commit_at TEXT DEFAULT NULL,
         repo_commit_count INTEGER DEFAULT NULL,
         repo_submission_status TEXT DEFAULT NULL,
+        org_repo_full_name TEXT DEFAULT NULL,
+        org_repo_url TEXT DEFAULT NULL,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        archived_at TEXT DEFAULT NULL,
         student_note TEXT DEFAULT '',
         is_late INTEGER NOT NULL DEFAULT 0,
         submitted_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
@@ -510,6 +544,20 @@ function initialize_sqlite_schema(PDO $pdo): void
         FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE,
         FOREIGN KEY (praktikan_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (graded_by) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        submission_id INTEGER DEFAULT NULL,
+        triggered_by INTEGER DEFAULT NULL,
+        action_type TEXT NOT NULL CHECK(action_type IN ('single_sync', 'batch_sync', 'webhook', 'archive')),
+        http_status INTEGER DEFAULT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN ('success', 'failed')),
+        message TEXT DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (submission_id) REFERENCES assignment_submissions(id) ON DELETE SET NULL,
+        FOREIGN KEY (triggered_by) REFERENCES users(id) ON DELETE SET NULL
     );
 SQL;
     $pdo->exec($sql);

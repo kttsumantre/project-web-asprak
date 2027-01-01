@@ -172,7 +172,12 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
             </div>
             <div class="sidebar-profile-actions">
                 <a class="btn btn-outline btn-sm" href="<?= e(app_url('profile.php')) ?>"><?= render_svg_icon('user') ?> <?= e(t('profile')) ?></a>
-                <a class="btn btn-outline btn-sm" href="<?= e(app_url('logout.php')) ?>"><?= render_svg_icon('logout') ?> <?= e(t('logout')) ?></a>
+                <a class="btn btn-outline btn-sm" href="<?= e(app_url('logout.php')) ?>"
+                   data-confirm="<?= e(l('Anda yakin ingin keluar dari akun SIMLAB UP?', 'Are you sure you want to sign out of SIMLAB UP?')) ?>"
+                   data-confirm-title="<?= e(l('Konfirmasi Keluar', 'Confirm Sign Out')) ?>"
+                   data-confirm-ok="<?= e(l('Ya, Keluar', 'Yes, Sign Out')) ?>"
+                   data-confirm-cancel="<?= e(t('cancel')) ?>"
+                   data-confirm-tone="danger"><?= render_svg_icon('logout') ?> <?= e(t('logout')) ?></a>
             </div>
         </div>
 
@@ -277,6 +282,23 @@ function render_footer(): void
     </div>
 </div>
 
+<!-- Global Custom Confirmation Modal (Tanpa alert/confirm bawaan browser) -->
+<div class="modal-backdrop no-print" id="simlabConfirmModal" role="dialog" aria-modal="true" aria-labelledby="simlabConfirmTitle" onclick="if(event.target===this) closeConfirmModal()">
+    <div class="modal-panel confirm-modal-panel">
+        <div class="confirm-modal-body">
+            <div class="confirm-icon-circle tone-danger" id="simlabConfirmIcon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <h3 class="confirm-modal-title" id="simlabConfirmTitle"><?= e(l('Konfirmasi Aksi', 'Confirm Action')) ?></h3>
+            <p class="confirm-modal-msg" id="simlabConfirmMessage"></p>
+        </div>
+        <div class="confirm-modal-actions">
+            <button type="button" class="btn btn-outline" id="simlabConfirmCancel" onclick="closeConfirmModal()"><?= e(t('cancel')) ?></button>
+            <button type="button" class="btn btn-danger" id="simlabConfirmOk"><?= e(l('Ya, Lanjutkan', 'Yes, Continue')) ?></button>
+        </div>
+    </div>
+</div>
+
 <script>
 window.SIMLAB_I18N = <?= json_encode([
     'ready_all' => t('js_ready_all'),
@@ -296,6 +318,10 @@ window.SIMLAB_I18N = <?= json_encode([
     'att_izin' => t('att_izin'),
     'att_sakit' => t('att_sakit'),
     'copied' => t('copied'),
+    'confirm_title' => l('Konfirmasi Aksi', 'Confirm Action'),
+    'confirm_ok' => l('Ya, Lanjutkan', 'Yes, Continue'),
+    'confirm_cancel' => t('cancel'),
+    'notice_ok' => l('Mengerti', 'OK'),
 ], JSON_UNESCAPED_UNICODE) ?>;
 </script>
 <script src="<?= e(app_url('assets/js/app.js')) ?>"></script>
