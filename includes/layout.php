@@ -117,7 +117,7 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#08275b">
+    <meta name="theme-color" content="#0f2f6b">
     <title><?= e($pageTitle) ?> — SIMLAB UP</title>
     <link rel="icon" type="image/png" href="<?= e(app_url('assets/img/simlab-icon.png')) ?>">
     <link rel="stylesheet" href="<?= e(app_url('assets/css/app.css')) ?>">
@@ -160,6 +160,22 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
             <?php endif; ?>
         </nav>
 
+        <?php if ($allSemesters): ?>
+            <div class="mobile-semester-box">
+                <form method="GET" action="<?= e(app_url('semester_switch.php')) ?>">
+                    <label for="mobileSemesterSelect"><?= e(t('semester_label')) ?></label>
+                    <select id="mobileSemesterSelect" name="semester_id" onchange="this.form.submit()">
+                        <option value="all" <?= $selectedSem === 'all' ? 'selected' : '' ?>><?= e(t('all_semesters')) ?></option>
+                        <?php foreach ($allSemesters as $sem): ?>
+                            <option value="<?= (int)$sem['id'] ?>" <?= (string)$selectedSem === (string)$sem['id'] ? 'selected' : '' ?>>
+                                <?= e($sem['name']) ?><?= (int)$sem['is_active'] === 1 ? ' ★' : '' ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+            </div>
+        <?php endif; ?>
+
         <div class="sidebar-profile-card">
             <div class="sidebar-profile-top">
                 <?= render_avatar($user, 'avatar-md') ?>
@@ -183,9 +199,9 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
 
         <!-- Crisp Universitas Pancasila Bottom Wave Accent -->
         <svg class="sidebar-wave-bg" viewBox="0 0 268 150" preserveAspectRatio="none" fill="none" aria-hidden="true">
-            <path d="M0 42 C58 52, 130 92, 268 112 L268 150 L0 150 Z" fill="#eaf2ff"/>
-            <path d="M0 68 C58 76, 136 112, 232 150 L0 150 Z" fill="#f5b51b"/>
-            <path d="M0 84 C52 94, 122 122, 198 150 L0 150 Z" fill="#08275b"/>
+            <path d="M0 42 C58 52, 130 92, 268 112 L268 150 L0 150 Z" fill="#ebf2ff"/>
+            <path d="M0 68 C58 76, 136 112, 232 150 L0 150 Z" fill="#f5b82e"/>
+            <path d="M0 84 C52 94, 122 122, 198 150 L0 150 Z" fill="#0f2f6b"/>
         </svg>
     </aside>
 
@@ -224,7 +240,7 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
                 <span class="badge <?= $roleBadgeClass ?> topbar-role-badge"><?= e(role_label($user['role'])) ?></span>
             </div>
             <svg class="mobile-topbar-wave" viewBox="0 0 390 18" preserveAspectRatio="none" aria-hidden="true">
-                <path d="M0 10 C90 22, 220 0, 390 12 L390 18 L0 18 Z" fill="#f5b51b" opacity="0.92"/>
+                <path d="M0 10 C90 22, 220 0, 390 12 L390 18 L0 18 Z" fill="#f5b82e" opacity="0.95"/>
                 <path d="M0 14 C110 4, 240 22, 390 14 L390 18 L0 18 Z" fill="#f4f7fc"/>
             </svg>
         </header>

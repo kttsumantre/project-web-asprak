@@ -429,7 +429,7 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', l('Koreksi tugas,
                         </td>
                         <td>
                             <?php if (!empty($as['asg_sub_id'])): ?>
-                                <form method="POST" style="min-width:260px;">
+                                <form method="POST" class="grading-inline-form" style="min-width:260px;">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="grade_assignment_submission">
                                     <input type="hidden" name="asg_submission_id" value="<?= (int)$as['asg_sub_id'] ?>">
@@ -527,7 +527,7 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', l('Koreksi tugas,
                         </td>
                         <td>
                             <?php if (!empty($row['submission_id'])): ?>
-                                <form method="POST" style="min-width:340px;">
+                                <form method="POST" class="grading-inline-form" style="min-width:340px;">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="grade_submission">
                                     <input type="hidden" name="submission_id" value="<?= (int)$row['submission_id'] ?>">

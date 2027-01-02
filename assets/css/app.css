@@ -11,41 +11,41 @@
   --border: #dce3ef;
   --border-strong: #c6d2e4;
 
-  --ink: #08275b;
-  --ink-secondary: #243b61;
+  --ink: #14264b;
+  --ink-secondary: #64748b;
   --ink-muted: #64748b;
   --ink-faint: #94a3b8;
 
-  /* Official SIMLAB UP Palette: Navy Blue, Deep Navy, Royal Blue, Gold */
+  /* Official SIMLAB UP Palette: Navy Blue, Deep Navy, Secondary Blue, Gold */
   --brand-navy: #0f2f6b;
-  --brand-navy-hover: #0a224f;
-  --brand-deep-navy: #061b40;
-  --accent: #133a82;
+  --brand-navy-hover: #09234f;
+  --brand-deep-navy: #09234f;
+  --accent: #1557b0;
   --accent-hover: #0f2f6b;
   --accent-soft: #ebf2ff;
   --accent-border: #c5dcff;
 
   --gold: #f5b82e;
   --gold-hover: #e2a418;
-  --gold-soft: #fff8e6;
+  --gold-soft: #fffbeb;
   --gold-border: #fde68a;
 
   --dark-btn: #0f2f6b;
-  --dark-btn-hover: #0a224f;
+  --dark-btn-hover: #09234f;
 
   --success: #065f46;
   --success-bg: #ecfdf5;
   --success-border: #a7f3d0;
 
   --warning: #b45309;
-  --warning-bg: #fff8e6;
+  --warning-bg: #fffbeb;
   --warning-border: #fde68a;
 
   --danger: #b91c1c;
   --danger-bg: #fef2f2;
   --danger-border: #fecaca;
 
-  --info: #133a82;
+  --info: #1557b0;
   --info-bg: #ebf2ff;
   --info-border: #c5dcff;
 
@@ -2261,8 +2261,35 @@ input[type="radio"] {
 .score-pill { font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .mobile-topbar-brand,
-.mobile-topbar-wave {
+.mobile-topbar-wave,
+.mobile-semester-box {
   display: none;
+}
+
+.mobile-semester-box {
+  margin: 0 12px 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  position: relative;
+  z-index: 2;
+}
+
+.mobile-semester-box label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-navy);
+  margin-bottom: 5px;
+  display: block;
+}
+
+.mobile-semester-box select {
+  width: 100%;
+  background: var(--surface);
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 7px 10px;
 }
 
 .table-scroll-box {
@@ -2347,10 +2374,11 @@ input[type="radio"] {
     z-index: 25;
     min-height: 62px;
     padding: 8px 14px 16px;
-    background: linear-gradient(135deg, #061b40 0%, #08275b 62%, #1266c5 100%);
+    background: linear-gradient(135deg, var(--brand-deep-navy) 0%, var(--brand-navy) 65%, var(--accent) 100%);
     border-bottom: none;
     overflow: hidden;
   }
+  .mobile-semester-box { display: block; }
   .topbar-left {
     flex: 1;
     display: flex;
@@ -2416,11 +2444,16 @@ input[type="radio"] {
   }
   .bottom-nav-item.active {
     color: #ffffff;
-    background: linear-gradient(135deg, #08275b 0%, #1266c5 100%);
-    box-shadow: 0 4px 12px rgba(8, 39, 91, 0.25);
+    background: linear-gradient(135deg, var(--brand-navy) 0%, var(--accent) 100%);
+    box-shadow: 0 4px 12px rgba(15, 47, 107, 0.24);
   }
 
   .table-scroll-box { max-height: 420px; }
+
+  .grading-inline-form {
+    min-width: 0 !important;
+    width: 100%;
+  }
 
   .hero-welcome {
     padding: 16px;
