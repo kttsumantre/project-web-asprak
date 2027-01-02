@@ -26,21 +26,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $semesterId = (int)($_POST['semester_id'] ?? $activeSemId);
 
         if ($code === '' || $name === '' || $singkatan === '') {
-            set_flash('error', 'Kode, nama mata kuliah, dan singkatan repo GitHub wajib diisi.');
+            set_flash('error', 'Kode, nama mata kuliah, dan singkatan matkul wajib diisi.');
         } else {
             try {
                 $dup = $pdo->prepare('SELECT id FROM courses WHERE LOWER(singkatan_repo) = LOWER(?) LIMIT 1');
                 $dup->execute([$singkatan]);
                 if ($dup->fetch()) {
-                    set_flash('error', "Singkatan repo '{$singkatan}' sudah dipakai mata kuliah lain. Gunakan singkatan yang unik.");
+                    set_flash('error', "Singkatan matkul '{$singkatan}' sudah dipakai. Gunakan singkatan yang unik.");
                 } else {
                     $stmt = $pdo->prepare('INSERT INTO courses (code, name, singkatan_repo, sks, semester_id) VALUES (?, ?, ?, ?, ?)');
                     $stmt->execute([$code, $name, $singkatan, $sks, $semesterId]);
-                    set_flash('success', "Mata kuliah {$code} (slug repo: {$singkatan}) berhasil ditambahkan.");
+                    set_flash('success', "Mata kuliah {$code} (singkatan: {$singkatan}) berhasil ditambahkan.");
                 }
             } catch (PDOException $e) {
                 $msg = str_contains(strtolower($e->getMessage()), 'singkatan_repo')
-                    ? "Singkatan repo '{$singkatan}' sudah digunakan mata kuliah lain."
+                    ? "Singkatan matkul '{$singkatan}' sudah digunakan."
                     : 'Kode mata kuliah sudah ada.';
                 set_flash('error', $msg);
             }
@@ -62,21 +62,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $semesterId = (int)($_POST['semester_id'] ?? $activeSemId);
 
         if ($courseId <= 0 || $code === '' || $name === '' || $singkatan === '') {
-            set_flash('error', 'Data mata kuliah tidak lengkap. Pastikan kode, nama, dan singkatan repo terisi.');
+            set_flash('error', 'Data belum lengkap. Pastikan kode, nama, dan singkatan matkul terisi.');
         } else {
             try {
                 $dup = $pdo->prepare('SELECT id FROM courses WHERE LOWER(singkatan_repo) = LOWER(?) AND id != ? LIMIT 1');
                 $dup->execute([$singkatan, $courseId]);
                 if ($dup->fetch()) {
-                    set_flash('error', "Singkatan repo '{$singkatan}' sudah dipakai mata kuliah lain. Gunakan singkatan yang unik.");
+                    set_flash('error', "Singkatan matkul '{$singkatan}' sudah dipakai. Gunakan singkatan yang unik.");
                 } else {
                     $stmt = $pdo->prepare('UPDATE courses SET code = ?, name = ?, singkatan_repo = ?, sks = ?, semester_id = ? WHERE id = ?');
                     $stmt->execute([$code, $name, $singkatan, $sks, $semesterId, $courseId]);
-                    set_flash('success', "Mata kuliah {$code} (slug repo: {$singkatan}) berhasil diperbarui.");
+                    set_flash('success', "Mata kuliah {$code} (singkatan: {$singkatan}) berhasil diperbarui.");
                 }
             } catch (PDOException $e) {
                 $msg = str_contains(strtolower($e->getMessage()), 'singkatan_repo')
-                    ? "Singkatan repo '{$singkatan}' sudah digunakan mata kuliah lain."
+                    ? "Singkatan matkul '{$singkatan}' sudah digunakan."
                     : 'Kode mata kuliah sudah digunakan oleh mata kuliah lain.';
                 set_flash('error', $msg);
             }
@@ -224,7 +224,7 @@ render_header(
                     <input type="text" name="name" id="addCourseName" placeholder="e.g. Pemrograman Web" required>
                 </div>
                 <div class="form-group">
-                    <label for="addCourseSingkatan"><?= e(l('Singkatan Repo GitHub', 'GitHub Repo Slug')) ?></label>
+                    <label for="addCourseSingkatan"><?= e(l('Singkatan Matkul', 'Course Abbreviation')) ?></label>
                     <input
                         type="text"
                         name="singkatan_repo"
@@ -339,7 +339,7 @@ render_header(
     <div class="card-header" style="background:var(--accent-soft);">
         <div>
             <h3><?= e(l('Edit Mata Kuliah', 'Edit Course')) ?>: <?= e($editCourse['code']) ?></h3>
-            <p><?= e(l('Perbarui data mata kuliah dan singkatan repo GitHub organisasi.', 'Update course details and GitHub org repo slug.')) ?></p>
+            <p><?= e(l('Perbarui data mata kuliah dan singkatan matkul.', 'Update course details and abbreviation.')) ?></p>
         </div>
         <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-outline btn-sm"><?= e(t('cancel')) ?></a>
     </div>
@@ -364,7 +364,7 @@ render_header(
                     <input type="text" name="name" id="editCourseName" value="<?= e($editCourse['name']) ?>" required>
                 </div>
                 <div class="form-group">
-                    <label for="editCourseSingkatan"><?= e(l('Singkatan Repo GitHub', 'GitHub Repo Slug')) ?></label>
+                    <label for="editCourseSingkatan"><?= e(l('Singkatan Matkul', 'Course Abbreviation')) ?></label>
                     <input
                         type="text"
                         name="singkatan_repo"
@@ -400,7 +400,7 @@ render_header(
 <div class="card mb-4">
     <div class="card-header">
         <div>
-            <h3><?= e(l('Daftar Mata Kuliah & Singkatan Repo GitHub', 'Courses & GitHub Repo Slugs')) ?></h3>
+            <h3><?= e(l('Daftar Mata Kuliah', 'Courses List')) ?></h3>
             <p><?= e(l('Format repo otomatis:', 'Auto repo format:')) ?> <code class="mono">&lt;ta&gt;-&lt;singkatan&gt;-&lt;modul&gt;-&lt;nim&gt;-&lt;NamaPascalCase&gt;</code></p>
         </div>
         <span class="badge badge-info"><?= count($courses) ?> MK</span>
@@ -411,7 +411,7 @@ render_header(
                 <tr>
                     <th><?= e(l('Kode', 'Code')) ?></th>
                     <th><?= e(l('Nama Mata Kuliah', 'Course Name')) ?></th>
-                    <th><?= e(l('Singkatan Repo', 'Repo Slug')) ?></th>
+                    <th><?= e(l('Singkatan Matkul', 'Course Abbr.')) ?></th>
                     <th><?= e(t('semester_label')) ?></th>
                     <th><?= e(t('actions')) ?></th>
                 </tr>

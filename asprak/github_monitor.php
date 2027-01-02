@@ -526,6 +526,18 @@ foreach ($orgRepos as $r) {
     }
 }
 
+$semFilterOptions = [];
+foreach ($submissions as $s) {
+    $sLabel = trim((string)($s['semester_name'] ?? ''));
+    if ($sLabel === '') {
+        $sLabel = trim((string)($s['academic_year'] ?? ''));
+    }
+    if ($sLabel !== '') {
+        $semFilterOptions[strtolower($sLabel)] = $sLabel;
+    }
+}
+ksort($semFilterOptions);
+
 $csrfToken = csrf_token();
 
 render_header(
@@ -651,9 +663,15 @@ render_header(
             <option value="public">Public</option>
             <option value="private">Private</option>
         </select>
+        <select id="subSemesterFilter" class="gh-vis-select" aria-label="<?= e(l('Filter tahun ajaran / semester', 'Filter academic term')) ?>">
+            <option value="all"><?= e(l('Semester: Semua', 'Term: All')) ?></option>
+            <?php foreach ($semFilterOptions as $semKey => $semLabel): ?>
+                <option value="<?= e($semKey) ?>"><?= e($semLabel) ?></option>
+            <?php endforeach; ?>
+        </select>
     </div>
 
-    <div class="table-responsive">
+    <div class="table-responsive table-scroll-box">
         <table id="subRepoTable">
             <thead>
                 <tr>
@@ -686,8 +704,9 @@ render_header(
                                 (string)($s['assignment_title'] ?? ''),
                                 $previewForkName,
                             ])));
+                            $semKeyRow = strtolower(trim((string)(($s['semester_name'] ?? '') !== '' ? $s['semester_name'] : ($s['academic_year'] ?? ''))));
                         ?>
-                        <tr data-repo-row="sub" data-sub-id="<?= (int)$s['id'] ?>" data-repo-name="<?= e($s['repo_full_name'] ?: $s['repo_url']) ?>" data-visibility="<?= e($vis) ?>" data-search="<?= e($searchBlob) ?>">
+                        <tr data-repo-row="sub" data-sub-id="<?= (int)$s['id'] ?>" data-repo-name="<?= e($s['repo_full_name'] ?: $s['repo_url']) ?>" data-visibility="<?= e($vis) ?>" data-semester="<?= e($semKeyRow) ?>" data-search="<?= e($searchBlob) ?>">
                             <td>
                                 <div class="font-bold"><?= e($s['student_name']) ?></div>
                                 <div class="text-xs text-muted">
@@ -788,7 +807,7 @@ render_header(
         </select>
     </div>
 
-    <div class="table-responsive">
+    <div class="table-responsive table-scroll-box">
         <table id="orgRepoTable">
             <thead>
                 <tr>
@@ -1001,6 +1020,7 @@ render_header(
         var input = document.getElementById(opts.inputId);
         var clearBtn = document.getElementById(opts.clearId);
         var visSelect = document.getElementById(opts.visId);
+        var semSelect = opts.semId ? document.getElementById(opts.semId) : null;
         var badge = document.getElementById(opts.badgeId);
         var emptyRow = document.getElementById(opts.emptyId);
         var rows = Array.prototype.slice.call(document.querySelectorAll('tr[data-repo-row="' + opts.rowKey + '"]'));
@@ -1011,6 +1031,7 @@ render_header(
         function applyFilter() {
             var q = (input.value || '').trim().toLowerCase();
             var vis = (visSelect.value || 'all').toLowerCase();
+            var sem = semSelect ? (semSelect.value || 'all').toLowerCase() : 'all';
             var visible = 0;
 
             if (clearBtn) {
@@ -1020,15 +1041,17 @@ render_header(
             rows.forEach(function (row) {
                 var hay = row.getAttribute('data-search') || '';
                 var rowVis = (row.getAttribute('data-visibility') || 'public').toLowerCase();
+                var rowSem = (row.getAttribute('data-semester') || '').toLowerCase();
                 var matchText = q === '' || hay.indexOf(q) !== -1;
                 var matchVis = vis === 'all' || rowVis === vis;
-                var show = matchText && matchVis;
+                var matchSem = sem === 'all' || rowSem === sem;
+                var show = matchText && matchVis && matchSem;
                 row.style.display = show ? '' : 'none';
                 if (show) visible++;
             });
 
             if (badge) {
-                badge.textContent = (q !== '' || vis !== 'all')
+                badge.textContent = (q !== '' || vis !== 'all' || sem !== 'all')
                     ? (visible + ' / ' + total + ' Repo')
                     : (total + ' Repo');
             }
@@ -1039,6 +1062,7 @@ render_header(
 
         input.addEventListener('input', applyFilter);
         visSelect.addEventListener('change', applyFilter);
+        if (semSelect) semSelect.addEventListener('change', applyFilter);
         if (clearBtn) {
             clearBtn.addEventListener('click', function () {
                 input.value = '';
@@ -1052,6 +1076,7 @@ render_header(
         inputId: 'subSearchInput',
         clearId: 'subSearchClear',
         visId: 'subVisibilityFilter',
+        semId: 'subSemesterFilter',
         badgeId: 'subRepoCountBadge',
         emptyId: 'subEmptyFilterRow',
         rowKey: 'sub'

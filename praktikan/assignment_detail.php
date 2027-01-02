@@ -438,11 +438,11 @@ render_header(
 
         <div class="card-body">
             <?php
-                $hasAutoRepo = !empty($sub['org_repo_url']) || !empty($sub['repo_url']);
-                $activeRepoUrl = (string)($sub['org_repo_url'] ?: ($sub['repo_url'] ?? ''));
-                $activeRepoFull = (string)($sub['org_repo_full_name'] ?: ($sub['repo_full_name'] ?? ''));
+                $hasAutoRepo = is_array($sub) && (!empty($sub['org_repo_url']) || !empty($sub['repo_url']));
+                $activeRepoUrl = is_array($sub) ? (string)(($sub['org_repo_url'] ?? '') !== '' ? $sub['org_repo_url'] : ($sub['repo_url'] ?? '')) : '';
+                $activeRepoFull = is_array($sub) ? (string)(($sub['org_repo_full_name'] ?? '') !== '' ? $sub['org_repo_full_name'] : ($sub['repo_full_name'] ?? '')) : '';
                 $activeCloneUrl = $activeRepoUrl !== '' ? (rtrim($activeRepoUrl, '/') . '.git') : '';
-                $collabState = (string)($sub['collaborator_status'] ?? '');
+                $collabState = is_array($sub) ? (string)($sub['collaborator_status'] ?? '') : '';
                 $studentGhUser = ltrim(trim((string)($user['github_username'] ?? '')), '@');
             ?>
 

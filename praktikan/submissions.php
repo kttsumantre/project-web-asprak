@@ -184,10 +184,10 @@ render_header(
                 };
             ?>
             <div class="classroom-item-card">
-                <div class="flex items-center justify-between gap-3 flex-wrap">
-                    <div class="flex items-center gap-3" style="min-width:0;flex:1;">
+                <div class="classroom-item-row">
+                    <div class="classroom-item-main">
                         <span class="classroom-icon-circle"><?= render_svg_icon('file') ?></span>
-                        <div style="min-width:0;">
+                        <div class="classroom-item-body">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="badge badge-praktikan"><?= e($asg['course_code']) ?></span>
                                 <?php if (!empty($asg['meeting_no'])): ?>
@@ -195,7 +195,7 @@ render_header(
                                 <?php endif; ?>
                                 <span class="text-xs text-muted"><?= e($modeBadge) ?></span>
                             </div>
-                            <h4 style="font-size:15.5px;font-weight:700;margin-top:4px;"><?= e($asg['title']) ?></h4>
+                            <h4 class="classroom-item-title"><?= e($asg['title']) ?></h4>
                             <div class="text-xs text-muted mt-1">
                                 <?= e($asg['class_name']) ?> &bull;
                                 Deadline: <strong class="mono" style="<?= $asg['_past_deadline'] && empty($asg['sub_id']) ? 'color:var(--danger);' : '' ?>"><?= e($asg['deadline'] ?: l('Tanpa batas waktu', 'No due date')) ?></strong>
@@ -203,7 +203,7 @@ render_header(
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2 flex-wrap">
+                    <div class="classroom-item-actions">
                         <?= $stateBadge ?>
                         <a href="<?= e(app_url('praktikan/assignment_detail.php?id=' . (int)$asg['id'])) ?>" class="btn btn-accent btn-sm">
                             <?= empty($asg['sub_id']) ? e(l('Buka & Kumpulkan', 'Open & Turn In')) : e(l('Lihat Detail', 'View Details')) ?> &rarr;

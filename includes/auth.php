@@ -261,8 +261,11 @@ function handle_file_upload(array $file, string $subFolder, array $allowedExt = 
     }
 
     $targetDir = __DIR__ . '/../uploads/' . trim($subFolder, '/');
-    if (!is_dir($targetDir)) {
-        mkdir($targetDir, 0775, true);
+    if (!is_dir($targetDir) && !@mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder unggahan tidak dapat dibuat di server. Periksa izin folder uploads/.'];
+    }
+    if (!is_writable($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder unggahan tidak memiliki izin tulis (permission denied).'];
     }
 
     $safeName = date('Ymd_His') . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
@@ -296,8 +299,11 @@ function save_signature_data_url(string $dataUrl, string $prefix = 'sig'): array
     }
 
     $targetDir = __DIR__ . '/../uploads/signatures';
-    if (!is_dir($targetDir)) {
-        mkdir($targetDir, 0775, true);
+    if (!is_dir($targetDir) && !@mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder tanda tangan (uploads/signatures) gagal dibuat. Periksa izin server.'];
+    }
+    if (!is_writable($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder uploads/signatures tidak dapat ditulis. Periksa izin folder.'];
     }
 
     $safePrefix = preg_replace('/[^a-zA-Z0-9_-]/', '', $prefix) ?: 'sig';
@@ -317,8 +323,11 @@ function save_signature_data_url(string $dataUrl, string $prefix = 'sig'): array
 function save_selfie_upload(string $dataUrl = '', ?array $fileUpload = null, string $prefix = 'selfie'): array
 {
     $targetDir = __DIR__ . '/../uploads/selfies';
-    if (!is_dir($targetDir)) {
-        mkdir($targetDir, 0775, true);
+    if (!is_dir($targetDir) && !@mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder foto selfie (uploads/selfies) gagal dibuat. Periksa izin server.'];
+    }
+    if (!is_writable($targetDir)) {
+        return ['ok' => false, 'error' => 'Folder uploads/selfies tidak dapat ditulis. Periksa izin folder.'];
     }
     $safePrefix = preg_replace('/[^a-zA-Z0-9_-]/', '', $prefix) ?: 'selfie';
 

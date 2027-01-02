@@ -41,9 +41,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $selectedClass) {
         $sessionDate = trim((string)($_POST['session_date'] ?? date('Y-m-d')));
         $bapSummary = trim((string)($_POST['bap_summary'] ?? ''));
         $sigData = (string)($_POST['asprak_signature_data'] ?? '');
-        $lat = $_POST['latitude'] !== '' ? (float)$_POST['latitude'] : null;
-        $lng = $_POST['longitude'] !== '' ? (float)$_POST['longitude'] : null;
-        $acc = $_POST['location_accuracy'] !== '' ? (float)$_POST['location_accuracy'] : null;
+        $lat = (($_POST['latitude'] ?? '') !== '') ? (float)$_POST['latitude'] : null;
+        $lng = (($_POST['longitude'] ?? '') !== '') ? (float)$_POST['longitude'] : null;
+        $acc = (($_POST['location_accuracy'] ?? '') !== '') ? (float)$_POST['location_accuracy'] : null;
         $locLabel = trim((string)($_POST['location_label'] ?? ''));
 
         $sigSave = save_signature_data_url($sigData, 'bap_asprak_' . $asprakId);

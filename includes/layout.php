@@ -195,7 +195,10 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
                 <button type="button" class="mobile-menu-btn" aria-label="Menu" onclick="toggleMobileSidebar(true)">
                     <?= render_svg_icon('menu') ?>
                 </button>
-                <div style="min-width:0;">
+                <a href="<?= e(app_url(role_home($user['role']))) ?>" class="mobile-topbar-brand" aria-label="SIMLAB UP">
+                    <img src="<?= e(app_url('assets/img/simlab-logo-light.png')) ?>" alt="SIMLAB UP" class="mobile-topbar-logo">
+                </a>
+                <div class="topbar-heading-wrap" style="min-width:0;">
                     <h1 class="topbar-title"><?= e($pageTitle) ?></h1>
                     <?php if ($pageSubtitle !== ''): ?>
                         <div class="topbar-subtitle"><?= e($pageSubtitle) ?></div>
@@ -220,6 +223,10 @@ function render_header(string $pageTitle, array $user, string $activeHref, strin
 
                 <span class="badge <?= $roleBadgeClass ?> topbar-role-badge"><?= e(role_label($user['role'])) ?></span>
             </div>
+            <svg class="mobile-topbar-wave" viewBox="0 0 390 18" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 10 C90 22, 220 0, 390 12 L390 18 L0 18 Z" fill="#f5b51b" opacity="0.92"/>
+                <path d="M0 14 C110 4, 240 22, 390 14 L390 18 L0 18 Z" fill="#f4f7fc"/>
+            </svg>
         </header>
 
         <main class="content-wrap">
