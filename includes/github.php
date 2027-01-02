@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/github_oauth.php';
+require_once __DIR__ . '/../config/github_api.php';
 
 /**
  * Helper Integrasi GitHub untuk SIMLAB:
@@ -202,8 +203,10 @@ function parse_github_repo_url(string $url): ?array
 }
 
 /**
- * Validasi repository publik GitHub untuk pengumpulan tugas praktikan (1 repo publik per modul).
- * Memeriksa: format URL, status Public (bukan 404/Private), minimal 1 commit, dan ketepatan waktu terhadap deadline.
+ * Validasi repository GitHub untuk pengumpulan tugas praktikan.
+ * - Repository di bawah organisasi SIM-LAB (GITHUB_ORG_NAME) boleh berstatus Private dan diverifikasi memakai GITHUB_ORG_TOKEN.
+ * - Repository pribadi di luar organisasi tetap wajib berstatus Public.
+ * Memeriksa: format URL, akses/visibilitas, minimal 1 commit, dan ketepatan waktu terhadap deadline.
  */
 function validate_github_repo(string $url, ?string $deadline = null): array
 {
@@ -215,13 +218,22 @@ function validate_github_repo(string $url, ?string $deadline = null): array
         ];
     }
 
+    $orgName = defined('GITHUB_ORG_NAME') ? GITHUB_ORG_NAME : simlab_env('GITHUB_ORG_NAME', 'simlab-informatika');
+    $orgToken = defined('GITHUB_ORG_TOKEN') ? GITHUB_ORG_TOKEN : simlab_env('GITHUB_ORG_TOKEN', '');
+    $isOrgRepo = function_exists('isSimlabOrgOwner')
+        ? isSimlabOrgOwner($parsed['owner'])
+        : ($orgName !== '' && strcasecmp(trim($parsed['owner']), trim($orgName)) === 0);
+    $bearerToken = ($isOrgRepo && $orgToken !== '') ? $orgToken : null;
+
     $repoApi = 'https://api.github.com/repos/' . rawurlencode($parsed['owner']) . '/' . rawurlencode($parsed['repo']);
-    $repoRes = github_api_request($repoApi);
+    $repoRes = github_api_request($repoApi, $bearerToken);
 
     if ($repoRes['status'] === 404) {
         return [
             'ok' => false,
-            'error' => "Repository '{$parsed['full_name']}' tidak ditemukan atau berstatus Private. Pastikan repository disetel menjadi Public!",
+            'error' => $isOrgRepo
+                ? "Repository organisasi '{$parsed['full_name']}' tidak ditemukan atau GITHUB_ORG_TOKEN belum memiliki akses."
+                : "Repository '{$parsed['full_name']}' tidak ditemukan atau berstatus Private. Pastikan repository disetel menjadi Public!",
         ];
     }
 
@@ -239,7 +251,7 @@ function validate_github_repo(string $url, ?string $deadline = null): array
         ];
     }
 
-    if (!empty($repoRes['json']['private'])) {
+    if (!empty($repoRes['json']['private']) && !$isOrgRepo) {
         return [
             'ok' => false,
             'error' => "Repository '{$parsed['full_name']}' bersifat Private. Ubah visibilitasnya menjadi Public agar dapat dinilai Asprak.",
@@ -248,7 +260,7 @@ function validate_github_repo(string $url, ?string $deadline = null): array
 
     // Cek commit (minimal 1 commit) dan ambil total commits + timestamp commit terakhir
     $commitsApi = $repoApi . '/commits?per_page=1';
-    $commitRes = github_api_request($commitsApi);
+    $commitRes = github_api_request($commitsApi, $bearerToken);
 
     if ($commitRes['status'] === 409) {
         return [

@@ -117,10 +117,10 @@ $stMod->execute($modParams);
 $modules = $stMod->fetchAll();
 
 render_header(
-    l('Tugas Kelas & Modul (Classroom)', 'Classwork, Assignments & Modules'),
+    l('Tugas & Modul Kelas', 'Assignments & Modules'),
     $user,
     'praktikan/submissions.php',
-    l('Lihat seluruh tugas praktikum, tenggat waktu, unduh modul materi, dan kumpulkan tugas melalui GitHub Repo atau Upload File.', 'View all lab assignments, deadlines, download modules, and turn in work via GitHub Repo or File Upload.')
+    l('Unduh modul dan kumpulkan tugas via GitHub atau upload file.', 'Download modules and submit via GitHub or file upload.')
 );
 ?>
 
@@ -162,7 +162,7 @@ render_header(
     <div class="card-header">
         <div>
             <h3><?= e(l('Daftar Tugas Praktikum', 'Lab Assignments')) ?> (<?= count($filteredAssignments) ?>)</h3>
-            <p><?= e(l('Klik salah satu tugas untuk membaca instruksi lengkap, mengunduh lampiran soal, dan mengumpulkan tugas.', 'Click any assignment to view full instructions, download attachments, and turn in your work.')) ?></p>
+            <p><?= e(l('Klik tugas untuk melihat instruksi dan mengumpulkan.', 'Click a task to view details and submit.')) ?></p>
         </div>
     </div>
     <div class="card-body" style="display:grid;gap:12px;">
@@ -252,7 +252,15 @@ render_header(
                         <td>
                             <div class="flex gap-2 flex-wrap">
                                 <?php if (!empty($m['file_path'])): ?>
-                                    <a href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>" class="btn btn-outline btn-sm">&#8681; <?= e(t('sub_download_module')) ?></a>
+                                    <?php
+                                        $mPrev = app_url('api/preview_file.php?type=module&id=' . (int)$m['id']);
+                                        $mDown = app_url('api/preview_file.php?type=module&id=' . (int)$m['id'] . '&download=1');
+                                        $mLabel = $m['original_filename'] ?: ($m['title'] . '.pdf');
+                                    ?>
+                                    <a href="<?= e($mPrev) ?>" class="btn btn-outline btn-sm"
+                                       data-preview-url="<?= e($mPrev) ?>"
+                                       data-preview-name="<?= e($mLabel) ?>"
+                                       data-download-url="<?= e($mDown) ?>">&#128065; <?= e(l('Pratinjau Modul', 'Preview Module')) ?></a>
                                 <?php endif; ?>
                                 <?php if ($starter): ?>
                                     <a href="<?= e($starter['url']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm"><?= render_svg_icon('github') ?> <?= e(t('sub_open_starter')) ?></a>

@@ -76,7 +76,11 @@ function run_submission_sync(
     }
 
     [$owner, $repo] = explode('/', $fullName, 2);
-    $latest = getRepoLatestCommit($owner, $repo, $ghToken !== '' ? $ghToken : null);
+    $isOrgRepo = isSimlabOrgOwner($owner);
+    $commitToken = ($isOrgRepo && $orgToken !== '')
+        ? $orgToken
+        : ($ghToken !== '' ? $ghToken : null);
+    $latest = getRepoLatestCommit($owner, $repo, $commitToken);
     $totalMs = (int)($latest['duration_ms'] ?? 0);
     $httpCode = (int)($latest['code'] ?? 0);
 
@@ -347,6 +351,91 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ]);
         exit;
     }
+
+    // 5. Matriks Kemiripan Kode Massal (Heatmap Similarity Matrix per Tugas/Pertemuan)
+    if ($action === 'check_similarity_matrix') {
+        header('Content-Type: application/json; charset=UTF-8');
+        $assignmentId = (int)($_POST['assignment_id'] ?? 0);
+        if ($assignmentId <= 0) {
+            echo json_encode(['ok' => false, 'message' => 'Pilih tugas terlebih dahulu.']);
+            exit;
+        }
+
+        $st = $pdo->prepare(
+            "SELECT s.id, s.repo_full_name, s.repo_url, u.name AS student_name
+             FROM assignment_submissions s
+             INNER JOIN users u ON u.id = s.praktikan_id
+             WHERE s.assignment_id = ? AND s.repo_full_name IS NOT NULL AND s.repo_full_name != ''
+             ORDER BY u.name ASC"
+        );
+        $st->execute([$assignmentId]);
+        $items = $st->fetchAll();
+
+        if (count($items) < 2) {
+            echo json_encode(['ok' => false, 'message' => 'Minimal dibutuhkan 2 repository mahasiswa pada tugas ini untuk membuat matriks kemiripan.']);
+            exit;
+        }
+
+        // Batasi maksimal 10 repo per analisis agar cepat & aman dari rate limit GitHub
+        $items = array_slice($items, 0, 10);
+        $apiTok = $orgToken !== '' ? $orgToken : ($ghToken !== '' ? $ghToken : null);
+        $snaps = [];
+        $totalMs = 0;
+
+        foreach ($items as $it) {
+            $fn = (string)$it['repo_full_name'];
+            if (!str_contains($fn, '/')) {
+                $snaps[] = ['error' => true, 'message' => 'Format repo tidak valid', 'files' => [], 'sampled' => [], 'text' => ''];
+                continue;
+            }
+            [$ow, $rp] = explode('/', $fn, 2);
+            $snap = getRepoSimilaritySnapshot($ow, $rp, $apiTok);
+            $totalMs += (int)($snap['duration_ms'] ?? 0);
+            $snaps[] = $snap;
+        }
+
+        $n = count($items);
+        $matrix = [];
+        for ($i = 0; $i < $n; $i++) {
+            $rowCells = [];
+            for ($j = 0; $j < $n; $j++) {
+                if ($i === $j) {
+                    $rowCells[] = ['self' => true, 'overall_pct' => 100.0, 'level' => 'self'];
+                } elseif (!empty($snaps[$i]['error']) || !empty($snaps[$j]['error'])) {
+                    $rowCells[] = ['self' => false, 'error' => true, 'overall_pct' => null, 'level' => 'low'];
+                } else {
+                    $sim = computeCodeSimilarity($snaps[$i], $snaps[$j]);
+                    $level = $sim['overall_pct'] >= 75 ? 'high' : ($sim['overall_pct'] >= 45 ? 'medium' : 'low');
+                    $rowCells[] = [
+                        'self'          => false,
+                        'overall_pct'   => $sim['overall_pct'],
+                        'cosine_pct'    => $sim['cosine_pct'],
+                        'similar_pct'   => $sim['similar_pct'],
+                        'structure_pct' => $sim['structure_pct'],
+                        'shared_files'  => $sim['shared_files'],
+                        'level'         => $level,
+                        'name_a'        => (string)$items[$i]['student_name'],
+                        'repo_a'        => (string)$items[$i]['repo_full_name'],
+                        'name_b'        => (string)$items[$j]['student_name'],
+                        'repo_b'        => (string)$items[$j]['repo_full_name'],
+                    ];
+                }
+            }
+            $matrix[] = $rowCells;
+        }
+
+        echo json_encode([
+            'ok'          => true,
+            'duration_ms' => $totalMs,
+            'students'    => array_map(static fn(array $x): array => [
+                'id'   => (int)$x['id'],
+                'name' => (string)$x['student_name'],
+                'repo' => (string)$x['repo_full_name'],
+            ], $items),
+            'matrix'      => $matrix,
+        ]);
+        exit;
+    }
 }
 
 // Ambil semua pengumpulan tugas yang menggunakan repo GitHub
@@ -357,8 +446,8 @@ $submissions = $pdo->query(
             u.name AS student_name, u.github_username, {$nimSelectExpr},
             a.title AS assignment_title, a.deadline,
             m.meeting_no,
-            cl.class_name, co.code AS course_code, co.name AS course_name,
-            sem.name AS semester_name, sem.academic_year
+            cl.class_name, co.code AS course_code, co.name AS course_name, co.singkatan_repo AS course_singkatan_repo,
+            sem.name AS semester_name, sem.academic_year, sem.term
      FROM assignment_submissions s
      INNER JOIN users u ON u.id = s.praktikan_id
      INNER JOIN assignments a ON a.id = s.assignment_id
@@ -379,6 +468,32 @@ $logStats = $pdo->query(
         COALESCE(ROUND(AVG(duration_ms)), 0) AS avg_ms
      FROM sync_logs"
 )->fetch() ?: ['total_logs' => 0, 'total_success' => 0, 'total_failed' => 0, 'avg_ms' => 0];
+
+// Data Chart.js: Rata-rata latensi (ms) berdasarkan action_type (dibatasi 200 log terbaru agar cepat)
+$latencyRows = $pdo->query(
+    "SELECT action_type, ROUND(AVG(duration_ms), 1) AS avg_ms, COUNT(*) AS cnt
+     FROM (SELECT action_type, duration_ms FROM sync_logs ORDER BY id DESC LIMIT 200) recent
+     GROUP BY action_type"
+)->fetchAll();
+$latencyMap = ['webhook' => 0.0, 'batch_sync' => 0.0, 'single_sync' => 0.0];
+foreach ($latencyRows as $lr) {
+    $at = (string)($lr['action_type'] ?? '');
+    if (array_key_exists($at, $latencyMap)) {
+        $latencyMap[$at] = (float)$lr['avg_ms'];
+    }
+}
+$hasLatencyData = count($latencyRows) > 0;
+
+// Daftar tugas yang memiliki minimal 1 repo GitHub untuk pilihan Heatmap Similarity Matrix
+$assignmentOptions = $pdo->query(
+    "SELECT a.id, a.title, co.code AS course_code, cl.class_name, COUNT(s.id) AS repo_count
+     FROM assignments a
+     INNER JOIN classes cl ON cl.id = a.class_id
+     INNER JOIN courses co ON co.id = cl.course_id
+     LEFT JOIN assignment_submissions s ON s.assignment_id = a.id AND s.repo_full_name IS NOT NULL AND s.repo_full_name != ''
+     GROUP BY a.id
+     ORDER BY repo_count DESC, a.id DESC"
+)->fetchAll();
 
 $recentLogs = $pdo->query(
     "SELECT l.*, u.name AS actor_name
@@ -425,7 +540,10 @@ render_header(
     <a href="<?= e(app_url('asprak/dashboard.php')) ?>" class="btn btn-outline btn-sm">&larr; <?= e(l('Kembali ke Dashboard', 'Back to Dashboard')) ?></a>
     <div class="flex gap-2 flex-wrap">
         <button type="button" class="btn btn-outline btn-sm" onclick="openSimilarityModal()">
-            <?= e(l('Cek Kemiripan Kode', 'Similarity Check')) ?>
+            <?= e(l('Cek Kemiripan 2 Repo', 'Compare 2 Repos')) ?>
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="openMatrixModal()">
+            <?= e(l('Cek Kemiripan Satu Kelas', 'Class Heatmap Matrix')) ?>
         </button>
         <a href="https://github.com/<?= e($orgName) ?>" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
             <?= render_svg_icon('github') ?> <?= e(l('Buka Organisasi', 'Open Organization')) ?>: <?= e($orgName) ?>
@@ -453,12 +571,34 @@ render_header(
     </div>
 </div>
 
+<!-- GRAFIK LATENSI API (Chart.js) -->
+<div class="card mb-4">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Rata-rata Latensi API per Aksi (ms)', 'Avg. API Latency by Action (ms)')) ?></h3>
+            <p><?= e(l('Evaluasi performa sinkronisasi dari 200 log terbaru (sync_logs).', 'Sync latency from latest 200 sync_logs entries.')) ?></p>
+        </div>
+        <span class="badge badge-neutral">sync_logs</span>
+    </div>
+    <div class="card-body">
+        <?php if (!$hasLatencyData): ?>
+            <div class="empty-state" style="padding:40px 16px;">
+                <?= e(l('Belum ada data latensi. Jalankan Sinkronisasi atau Webhook terlebih dahulu.', 'No latency logs yet. Run Sync or Webhook first.')) ?>
+            </div>
+        <?php else: ?>
+            <div class="chart-canvas-wrap" style="max-height:260px;">
+                <canvas id="latencyBarChart"></canvas>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
+
 <!-- TABEL 1: REKAP PENGUMPULAN REPO MAHASISWA -->
 <div class="card mb-4">
     <div class="card-header">
         <div>
             <h3><?= e(l('Rekap Tugas GitHub Mahasiswa', 'Student GitHub Submissions')) ?></h3>
-            <p><?= e(l('Sinkronisasi commit, auto-fork seragam, arsip permanen read-only, dan export CSV Excel.', 'Sync commits, standardized auto-fork, read-only permanent archive, and Excel CSV export.')) ?></p>
+            <p><?= e(l('Sinkronisasi commit, auto-fork, arsip permanen, dan export CSV.', 'Sync commits, auto-fork, archive, and export CSV.')) ?></p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
             <span class="badge badge-info" id="subRepoCountBadge"><?= count($submissions) ?> Repo</span>
@@ -712,7 +852,7 @@ render_header(
     <div class="card-header">
         <div>
             <h3><?= e(l('Log Performa Sinkronisasi Terbaru', 'Recent Sync Performance Logs')) ?></h3>
-            <p><?= e(l('Rekam latensi API GitHub, webhook real-time, dan arsip repo untuk evaluasi penelitian (Metopen).', 'Recorded GitHub API latency, real-time webhooks, and archive events for research evaluation.')) ?></p>
+            <p><?= e(l('Riwayat latensi API, webhook, dan arsip repo.', 'Recent API latency, webhook, and archive logs.')) ?></p>
         </div>
         <span class="badge badge-neutral">sync_logs</span>
     </div>
@@ -790,10 +930,72 @@ render_header(
     </div>
 </div>
 
+<!-- MODAL MATRIKS KEMIRIPAN KODE SATU KELAS (HEATMAP MATRIX) -->
+<div class="modal-backdrop no-print" id="matrixModal" role="dialog" aria-modal="true" onclick="if(event.target===this) closeMatrixModal()">
+    <div class="modal-panel" style="max-width:860px;width:95%;">
+        <div class="modal-header">
+            <strong style="font-size:15px;color:var(--brand-navy);"><?= e(l('Matriks Kemiripan Kode Satu Kelas (Heatmap)', 'Class Code Similarity Matrix (Heatmap)')) ?></strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="closeMatrixModal()"><?= e(t('close')) ?></button>
+        </div>
+        <div class="card-body" style="text-align:left;max-height:78vh;overflow-y:auto;">
+            <p class="text-xs text-muted mb-3">
+                <?= e(l('Pilih tugas/pertemuan untuk membandingkan seluruh repositori mahasiswa (maks. 10 repo per analisis). Hijau = rendah (&lt;45%), Kuning = sedang (45–74%), Merah = tinggi (&ge;75%). Klik sel untuk detail pasangan.', 'Select an assignment to compare student repositories (max 10 repos). Green = low, Yellow = medium, Red = high (>=75%). Click any cell for pair details.')) ?>
+            </p>
+            <div class="flex gap-2 flex-wrap mb-3">
+                <select id="matrixAssignmentSelect" style="flex:1;min-width:240px;">
+                    <option value="">-- <?= e(l('Pilih tugas / pertemuan...', 'Select assignment...')) ?> --</option>
+                    <?php foreach ($assignmentOptions as $ao): ?>
+                        <option value="<?= (int)$ao['id'] ?>">
+                            <?= e($ao['course_code']) ?> — <?= e($ao['title']) ?> (<?= (int)$ao['repo_count'] ?> repo)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="button" id="runMatrixBtn" class="btn btn-primary" onclick="runSimilarityMatrix()">
+                    <?= e(l('Buat Heatmap', 'Generate Heatmap')) ?>
+                </button>
+            </div>
+
+            <div id="matrixResultBox" style="display:none;"></div>
+            <div id="matrixDetailBox" class="mt-3" style="display:none;"></div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script>
 (function () {
     var CSRF_TOKEN = <?= json_encode($csrfToken) ?>;
     var POST_URL = <?= json_encode(app_url('asprak/github_monitor.php')) ?>;
+    var CHART_LATENCY = <?= json_encode($latencyMap) ?>;
+
+    // ==================== CHART.JS VISUALISASI ====================
+    if (typeof window.Chart !== 'undefined') {
+        var barCanvas = document.getElementById('latencyBarChart');
+        if (barCanvas) {
+            new Chart(barCanvas, {
+                type: 'bar',
+                data: {
+                    labels: ['Webhook', 'Batch Sync', 'Single Sync'],
+                    datasets: [{
+                        label: 'Rata-rata Latensi (ms)',
+                        data: [CHART_LATENCY.webhook || 0, CHART_LATENCY.batch_sync || 0, CHART_LATENCY.single_sync || 0],
+                        backgroundColor: ['#08275b', '#1266c5', '#f5b51b'],
+                        borderRadius: 8,
+                        maxBarThickness: 54
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, title: { display: true, text: 'ms' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+    }
 
     function setupLiveRepoFilter(opts) {
         var input = document.getElementById(opts.inputId);
@@ -1008,6 +1210,112 @@ render_header(
             }
         } catch (err) {
             box.innerHTML = '<div class="alert alert-error">Terjadi kesalahan jaringan saat menghubungi server.</div>';
+        } finally {
+            if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
+        }
+    };
+
+    // ==================== HEATMAP SIMILARITY MATRIX ====================
+    var lastMatrixData = null;
+
+    window.openMatrixModal = function () {
+        var modal = document.getElementById('matrixModal');
+        if (modal) modal.classList.add('open');
+    };
+
+    window.closeMatrixModal = function () {
+        var modal = document.getElementById('matrixModal');
+        if (modal) modal.classList.remove('open');
+    };
+
+    window.showMatrixCellDetail = function (i, j) {
+        if (!lastMatrixData || !lastMatrixData.matrix || !lastMatrixData.matrix[i]) return;
+        var cell = lastMatrixData.matrix[i][j];
+        var box = document.getElementById('matrixDetailBox');
+        if (!box || !cell || cell.self || cell.error) return;
+
+        var shared = (cell.shared_files && cell.shared_files.length)
+            ? cell.shared_files.map(function (f) { return '<code>' + escapeHtml(f) + '</code>'; }).join(', ')
+            : '-';
+
+        box.style.display = 'block';
+        box.innerHTML =
+            '<div class="sim-score-card level-' + escapeHtml(cell.level) + '" style="text-align:left;padding:14px 16px;">' +
+                '<div class="flex items-center justify-between flex-wrap gap-2 mb-2">' +
+                    '<strong>' + escapeHtml(cell.name_a) + ' vs ' + escapeHtml(cell.name_b) + '</strong>' +
+                    '<span class="badge badge-neutral">' + cell.overall_pct + '%</span>' +
+                '</div>' +
+                '<div class="text-xs">' +
+                    'Cosine: <strong>' + cell.cosine_pct + '%</strong> &bull; ' +
+                    'similar_text(): <strong>' + cell.similar_pct + '%</strong> &bull; ' +
+                    'Struktur File: <strong>' + cell.structure_pct + '%</strong>' +
+                '</div>' +
+                '<div class="text-xs mt-1"><strong>File sama:</strong> ' + shared + '</div>' +
+            '</div>';
+    };
+
+    window.runSimilarityMatrix = async function () {
+        var asgId = document.getElementById('matrixAssignmentSelect').value;
+        var btn = document.getElementById('runMatrixBtn');
+        var resBox = document.getElementById('matrixResultBox');
+        var detailBox = document.getElementById('matrixDetailBox');
+
+        if (!asgId) {
+            window.openNoticeModal('Pilih tugas/pertemuan terlebih dahulu.');
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.classList.add('is-loading'); }
+        if (resBox) {
+            resBox.style.display = 'block';
+            resBox.innerHTML = '<div class="text-sm text-muted" style="text-align:center;padding:16px;">Mengambil sampel repositori & membangun heatmap...</div>';
+        }
+        if (detailBox) detailBox.style.display = 'none';
+
+        try {
+            var fd = new FormData();
+            fd.append('csrf_token', CSRF_TOKEN);
+            fd.append('action', 'check_similarity_matrix');
+            fd.append('assignment_id', asgId);
+
+            var resp = await fetch(POST_URL, { method: 'POST', body: fd });
+            var data = await resp.json();
+
+            if (!data || !data.ok) {
+                resBox.innerHTML = '<div class="alert alert-error">' + escapeHtml((data && data.message) || 'Gagal membangun matriks kemiripan.') + '</div>';
+                return;
+            }
+
+            lastMatrixData = data;
+            var students = data.students || [];
+            var matrix = data.matrix || [];
+
+            var html = '<div class="heatmap-wrap"><table class="heatmap-table"><thead><tr><th></th>';
+            students.forEach(function (st) {
+                html += '<th title="' + escapeHtml(st.name + ' (' + st.repo + ')') + '">' + escapeHtml(st.name.split(' ')[0]) + '</th>';
+            });
+            html += '</tr></thead><tbody>';
+
+            students.forEach(function (st, i) {
+                html += '<tr><th style="text-align:left;" title="' + escapeHtml(st.repo) + '">' + escapeHtml(st.name.split(' ')[0]) + '</th>';
+                (matrix[i] || []).forEach(function (cell, j) {
+                    if (cell.self) {
+                        html += '<td class="heatmap-cell hm-self">—</td>';
+                    } else if (cell.error || cell.overall_pct === null) {
+                        html += '<td class="heatmap-cell hm-self" title="Gagal dibaca">?</td>';
+                    } else {
+                        var cls = cell.level === 'high' ? 'hm-high' : (cell.level === 'medium' ? 'hm-medium' : 'hm-low');
+                        var tip = st.name + ' vs ' + students[j].name + ': ' + cell.overall_pct + '% (klik untuk detail)';
+                        html += '<td class="heatmap-cell ' + cls + '" title="' + escapeHtml(tip) + '" onclick="showMatrixCellDetail(' + i + ',' + j + ')">' + cell.overall_pct + '%</td>';
+                    }
+                });
+                html += '</tr>';
+            });
+
+            html += '</tbody></table></div>';
+            html += '<div class="text-xs text-muted mt-2">Waktu analisis: <strong>' + (data.duration_ms || 0) + ' ms</strong>. Klik salah satu sel berwarna untuk melihat rincian pasangan repo.</div>';
+            resBox.innerHTML = html;
+        } catch (err) {
+            resBox.innerHTML = '<div class="alert alert-error">Terjadi kesalahan jaringan saat menghubungi server.</div>';
         } finally {
             if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
         }

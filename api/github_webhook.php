@@ -6,6 +6,7 @@ header('Content-Type: application/json; charset=UTF-8');
 require_once __DIR__ . '/../config/env.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/github_api.php';
+require_once __DIR__ . '/../includes/notifier.php';
 
 $startedAt = hrtime(true);
 $pdo = get_db();
@@ -81,9 +82,10 @@ $formattedCommitAt = date('Y-m-d H:i:s', $commitTs);
 
 // Cari semua submission yang cocok dengan repository.full_name
 $stmt = $pdo->prepare(
-    'SELECT s.id, s.repo_commit_count, a.deadline
+    'SELECT s.id, s.repo_commit_count, a.title AS assignment_title, a.deadline, u.name AS student_name
      FROM assignment_submissions s
      INNER JOIN assignments a ON a.id = s.assignment_id
+     INNER JOIN users u ON u.id = s.praktikan_id
      WHERE LOWER(s.repo_full_name) = LOWER(?)'
 );
 $stmt->execute([$repoFullName]);
@@ -127,6 +129,16 @@ foreach ($matches as $row) {
         'success',
         "Webhook push {$repoFullName} ({$subStatus}, +{$pushedCount} commit)"
     );
+
+    // Kirim notifikasi real-time opsional ke Discord / Telegram (timeout pendek <= 4 detik)
+    notify_github_push([
+        'student_name'     => (string)($row['student_name'] ?? 'Mahasiswa'),
+        'repo_full_name'   => $repoFullName,
+        'assignment_title' => (string)($row['assignment_title'] ?? 'Tugas'),
+        'commit_at'        => $formattedCommitAt,
+        'status'           => $subStatus,
+        'commit_count'     => $pushedCount,
+    ]);
 }
 
 echo json_encode([

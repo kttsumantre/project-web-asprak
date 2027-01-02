@@ -16,13 +16,15 @@ if ($asgId <= 0) {
 
 // Ambil detail tugas & pastikan praktikan terdaftar pada kelas pemilik tugas
 $stmtAsg = $pdo->prepare(
-    'SELECT a.*, cl.class_name, co.code AS course_code, co.name AS course_name,
+    'SELECT a.*, cl.class_name, co.code AS course_code, co.name AS course_name, co.singkatan_repo AS course_singkatan_repo,
+            sem.name AS semester_name, sem.academic_year, sem.term,
             m.meeting_no, m.title AS module_title, s.session_date,
             u.name AS asprak_name, u.github_username AS asprak_gh, u.github_avatar_url AS asprak_avatar,
             e.validation_status AS class_grade_status, e.validated_at AS class_grade_validated_at
      FROM assignments a
      INNER JOIN classes cl ON cl.id = a.class_id
      INNER JOIN courses co ON co.id = cl.course_id
+     INNER JOIN semesters sem ON sem.id = co.semester_id
      INNER JOIN enrollments e ON e.class_id = cl.id AND e.praktikan_id = ?
      INNER JOIN users u ON u.id = a.created_by
      LEFT JOIN modules m ON m.id = a.module_id
@@ -69,6 +71,120 @@ if ($canModify && $ghToken !== '' && function_exists('getUserRepos')) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $action = (string)($_POST['action'] ?? '');
+
+    if ($action === 'create_org_repo') {
+        if (!$canModify) {
+            set_flash('error', l('Pengumpulan ditutup sehingga repositori tidak dapat dibuat.', 'Submission is closed, so a repository cannot be created.'));
+            redirect('praktikan/assignment_detail.php?id=' . $asgId);
+        }
+
+        $ghUsername = ltrim(trim((string)($user['github_username'] ?? '')), '@');
+        if ($ghUsername === '') {
+            set_flash('error', l('Username GitHub Anda belum diisi. Lengkapi di menu Profil & GitHub terlebih dahulu.', 'Your GitHub username is not set yet. Update it in Profile & GitHub first.'));
+            redirect('praktikan/assignment_detail.php?id=' . $asgId);
+        }
+
+        if (!empty($sub['org_repo_url']) || !empty($sub['repo_url'])) {
+            set_flash('info', l('Repositori GitHub untuk tugas ini sudah tersedia.', 'A GitHub repository already exists for this assignment.'));
+            redirect('praktikan/assignment_detail.php?id=' . $asgId);
+        }
+
+        $repoMeta = [
+            'course_code'           => (string)($asg['course_code'] ?? ''),
+            'course_name'           => (string)($asg['course_name'] ?? ''),
+            'course_singkatan_repo' => (string)($asg['course_singkatan_repo'] ?? ''),
+            'academic_year'         => (string)($asg['academic_year'] ?? ''),
+            'term'                  => (string)($asg['term'] ?? ''),
+            'semester_name'         => (string)($asg['semester_name'] ?? ''),
+            'class_name'            => (string)($asg['class_name'] ?? ''),
+            'meeting_no'            => (int)($asg['meeting_no'] ?? 0),
+            'assignment_title'      => (string)($asg['title'] ?? ''),
+            'deadline'              => (string)($asg['deadline'] ?? ''),
+            'student_nim'           => (string)($user['nim_nip'] ?? ''),
+            'github_username'       => $ghUsername,
+            'student_name'          => (string)($user['name'] ?? ''),
+        ];
+
+        $createRes = createStudentAssignmentRepo($repoMeta, $ghUsername);
+        $subIdForLog = $sub ? (int)$sub['id'] : null;
+
+        if (empty($createRes['success'])) {
+            log_sync_event(
+                $pdo,
+                $subIdForLog,
+                $praktikanId,
+                'single_sync',
+                (int)($createRes['code'] ?? 0),
+                (int)($createRes['duration_ms'] ?? 0),
+                'failed',
+                'create_org_repo: ' . (string)($createRes['message'] ?? 'Gagal')
+            );
+            set_flash('error', (string)($createRes['message'] ?? l('Gagal membuat repositori GitHub.', 'Failed to create GitHub repository.')));
+            redirect('praktikan/assignment_detail.php?id=' . $asgId);
+        }
+
+        $repoUrl      = (string)$createRes['html_url'];
+        $repoFull     = (string)$createRes['full_name'];
+        $collabStatus = (string)($createRes['collaborator_status'] ?? 'invited');
+        $existingFile = $sub['file_path'] ?? null;
+        $actualType   = $existingFile ? 'both' : 'github';
+        $lateFlag     = $isPastDeadline ? 1 : 0;
+        $newStatus    = $lateFlag === 1 ? 'late' : 'submitted';
+        $repoSubStat  = $deadlineTs === false ? 'no_deadline' : ($lateFlag === 1 ? 'late' : 'on_time');
+
+        $stmtUpsertRepo = $pdo->prepare(
+            'INSERT INTO assignment_submissions (
+                assignment_id, praktikan_id, submission_type, file_path, original_filename,
+                repo_url, repo_full_name, org_repo_full_name, org_repo_url, collaborator_status,
+                repo_submission_status, student_note, is_late, submitted_at, status
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime("now", "localtime"), ?)
+             ON CONFLICT(assignment_id, praktikan_id) DO UPDATE SET
+                submission_type = excluded.submission_type,
+                repo_url = excluded.repo_url,
+                repo_full_name = excluded.repo_full_name,
+                org_repo_full_name = excluded.org_repo_full_name,
+                org_repo_url = excluded.org_repo_url,
+                collaborator_status = excluded.collaborator_status,
+                repo_submission_status = excluded.repo_submission_status,
+                submitted_at = excluded.submitted_at,
+                status = excluded.status'
+        );
+        $stmtUpsertRepo->execute([
+            $asgId,
+            $praktikanId,
+            $actualType,
+            $existingFile,
+            $sub['original_filename'] ?? null,
+            $repoUrl,
+            $repoFull,
+            $repoFull,
+            $repoUrl,
+            $collabStatus,
+            $repoSubStat,
+            (string)($sub['student_note'] ?? ''),
+            $lateFlag,
+            $newStatus,
+        ]);
+
+        $newSubId = $subIdForLog ?: (int)$pdo->lastInsertId();
+        log_sync_event(
+            $pdo,
+            $newSubId > 0 ? $newSubId : null,
+            $praktikanId,
+            'single_sync',
+            (int)($createRes['code'] ?? 201),
+            (int)($createRes['duration_ms'] ?? 0),
+            'success',
+            'create_org_repo: ' . $repoFull . ' (collab: ' . $collabStatus . ')'
+        );
+
+        set_flash(
+            $collabStatus === 'failed' ? 'warning' : 'success',
+            (string)($createRes['message'] ?? l('Repositori tugas berhasil dibuat.', 'Assignment repository created.'))
+        );
+        redirect('praktikan/assignment_detail.php?id=' . $asgId);
+    }
 
     if ($action === 'unsubmit') {
         if (!$canUnsubmit) {
@@ -227,6 +343,27 @@ render_header(
                     <div class="font-bold mono" style="<?= $isPastDeadline ? 'color:var(--danger);' : 'color:var(--brand-navy);' ?>">
                         <?= e($asg['deadline'] ?: l('Tanpa tenggat waktu', 'No due date')) ?>
                     </div>
+                    <?php if ($deadlineTs !== false): ?>
+                        <?php
+                            $diffSec = $deadlineTs - time();
+                            if ($diffSec < 0) {
+                                $absHours = (int)floor(abs($diffSec) / 3600);
+                                $absDays = (int)floor($absHours / 24);
+                                $timeHint = $absDays > 0
+                                    ? l("Lewat {$absDays} hari", "Overdue {$absDays}d")
+                                    : l("Lewat {$absHours} jam", "Overdue {$absHours}h");
+                                echo '<span class="badge badge-danger mt-1">' . e($timeHint) . '</span>';
+                            } else {
+                                $remDays = (int)floor($diffSec / 86400);
+                                $remHours = (int)floor(($diffSec % 86400) / 3600);
+                                $timeHint = $remDays > 0
+                                    ? l("Sisa {$remDays} hari {$remHours} jam", "{$remDays}d {$remHours}h left")
+                                    : l("Sisa {$remHours} jam", "{$remHours}h left");
+                                $cls = $remDays <= 1 ? 'badge-warning' : 'badge-success';
+                                echo '<span class="badge ' . $cls . ' mt-1">' . e($timeHint) . '</span>';
+                            }
+                        ?>
+                    <?php endif; ?>
                 </div>
             </div>
 
@@ -242,8 +379,16 @@ render_header(
                     <h4 style="font-size:13px;font-weight:700;margin-bottom:10px;color:var(--ink-secondary);"><?= e(l('Lampiran Soal dari Asprak', 'Attachments from Lab Assistant')) ?></h4>
                     <div class="flex gap-2 flex-wrap">
                         <?php if (!empty($asg['attachment_path'])): ?>
-                            <a href="<?= e(app_url('download.php?type=assignment_file&id=' . (int)$asg['id'])) ?>" class="btn btn-outline">
-                                &#8681; <?= e($asg['attachment_name'] ?: l('Unduh Lampiran Soal', 'Download Attachment')) ?>
+                            <?php
+                                $aPrev = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$asg['id']);
+                                $aDown = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$asg['id'] . '&download=1');
+                                $aLabel = $asg['attachment_name'] ?: l('Lampiran Soal', 'Attachment');
+                            ?>
+                            <a href="<?= e($aPrev) ?>" class="btn btn-outline"
+                               data-preview-url="<?= e($aPrev) ?>"
+                               data-preview-name="<?= e($aLabel) ?>"
+                               data-download-url="<?= e($aDown) ?>">
+                                &#128065; <?= e(l('Pratinjau', 'Preview')) ?>: <?= e($aLabel) ?>
                             </a>
                         <?php endif; ?>
                         <?php if (!empty($asg['attachment_link'])): ?>
@@ -277,21 +422,83 @@ render_header(
                     } elseif ($isPastDeadline) {
                         echo '<span class="badge badge-danger">' . e(l('Lewat Deadline', 'Past Due')) . '</span>';
                     } else {
-                        echo '<span class="badge badge-neutral">' . e(l('Belum Dikumpulkan', 'Not Submitted')) . '</span>';
+                        echo '<span class="badge badge-neutral">' . e(l('Ditugaskan', 'Assigned')) . '</span>';
                     }
                 } elseif ($sub['status'] === 'graded') {
-                    echo '<span class="badge badge-success">' . e(l('Sudah Dinilai', 'Graded')) . '</span>';
+                    echo '<span class="badge badge-success">' . e(l('Dinilai', 'Graded')) . '</span>';
                 } elseif ($sub['status'] === 'revision') {
                     echo '<span class="badge badge-warning">' . e(l('Perlu Revisi', 'Needs Revision')) . '</span>';
                 } elseif ((int)$sub['is_late'] === 1 || $sub['status'] === 'late') {
-                    echo '<span class="badge badge-danger">' . e(l('Terlambat', 'Late')) . '</span>';
+                    echo '<span class="badge badge-danger">' . e(l('Terlambat Diserahkan', 'Turned In Late')) . '</span>';
                 } else {
-                    echo '<span class="badge badge-info">' . e(l('Sudah Dikumpulkan', 'Turned In')) . '</span>';
+                    echo '<span class="badge badge-info">' . e(l('Diserahkan', 'Turned In')) . '</span>';
                 }
             ?>
         </div>
 
         <div class="card-body">
+            <?php
+                $hasAutoRepo = !empty($sub['org_repo_url']) || !empty($sub['repo_url']);
+                $activeRepoUrl = (string)($sub['org_repo_url'] ?: ($sub['repo_url'] ?? ''));
+                $activeRepoFull = (string)($sub['org_repo_full_name'] ?: ($sub['repo_full_name'] ?? ''));
+                $activeCloneUrl = $activeRepoUrl !== '' ? (rtrim($activeRepoUrl, '/') . '.git') : '';
+                $collabState = (string)($sub['collaborator_status'] ?? '');
+                $studentGhUser = ltrim(trim((string)($user['github_username'] ?? '')), '@');
+            ?>
+
+            <!-- Panel Repo Tugas Otomatis (Pengganti GitHub Classroom) -->
+            <?php if (!$hasAutoRepo && $canModify && in_array((string)$asg['allowed_submission_type'], ['github', 'both'], true)): ?>
+                <div style="padding:12px 14px;border-radius:12px;background:#f4f7fc;border:1px solid var(--border);margin-bottom:14px;">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <strong style="font-size:13px;color:var(--brand-navy);"><?= e(l('Repositori Tugas', 'Assignment Repository')) ?></strong>
+                        <span class="badge badge-info" style="font-size:10.5px;">Private Org</span>
+                    </div>
+                    <?php if ($studentGhUser === ''): ?>
+                        <div class="text-xs text-muted mb-2">
+                            <?= e(l('Isi username GitHub di profil terlebih dahulu.', 'Set your GitHub username in your profile first.')) ?>
+                            <a href="<?= e(app_url('profile.php')) ?>" style="font-weight:600;"><?= e(l('Buka Profil', 'Open Profile')) ?> &rarr;</a>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm btn-block" disabled>
+                            <?= render_svg_icon('github') ?> <?= e(l('Buat Repo Tugas Otomatis', 'Create Assignment Repo')) ?>
+                        </button>
+                    <?php else: ?>
+                        <form method="POST">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="create_org_repo">
+                            <input type="hidden" name="assignment_id" value="<?= $asgId ?>">
+                            <button type="submit" class="btn btn-primary btn-sm btn-block">
+                                <?= render_svg_icon('github') ?> <?= e(l('Buat Repo Tugas Otomatis', 'Create Assignment Repo')) ?>
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            <?php elseif ($hasAutoRepo && $activeRepoUrl !== ''): ?>
+                <div style="padding:12px 14px;border-radius:12px;background:#f4f7fc;border:1px solid #c7daf5;margin-bottom:14px;">
+                    <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
+                        <strong style="font-size:13px;color:var(--brand-navy);"><?= e(l('Repo Tugas GitHub', 'GitHub Assignment Repo')) ?></strong>
+                        <?php if ($collabState === 'invited'): ?>
+                            <span class="badge badge-warning"><?= e(l('Undangan Terkirim', 'Invite Sent')) ?></span>
+                        <?php elseif ($collabState === 'already_collaborator'): ?>
+                            <span class="badge badge-success"><?= e(l('Kolaborator Aktif', 'Collaborator Active')) ?></span>
+                        <?php elseif ($collabState === 'failed'): ?>
+                            <span class="badge badge-danger"><?= e(l('Gagal Undang', 'Invite Failed')) ?></span>
+                        <?php else: ?>
+                            <span class="badge badge-info"><?= e(l('Terhubung', 'Linked')) ?></span>
+                        <?php endif; ?>
+                    </div>
+                    <a href="<?= e($activeRepoUrl) ?>" target="_blank" rel="noopener" class="github-badge-link" style="margin-bottom:8px;display:inline-flex;">
+                        <?= render_svg_icon('github') ?>
+                        <span><?= e($activeRepoFull !== '' ? $activeRepoFull : $activeRepoUrl) ?></span>
+                    </a>
+                    <div class="flex items-center gap-2" style="background:#ffffff;border:1px solid var(--border);border-radius:8px;padding:6px 8px;">
+                        <code class="mono" style="font-size:11.5px;color:var(--brand-navy);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">git clone <?= e($activeCloneUrl) ?></code>
+                        <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px;font-size:11.5px;" data-copy-text="git clone <?= e($activeCloneUrl) ?>" data-copied-label="<?= e(t('copied')) ?>">
+                            <?= render_svg_icon('copy') ?> <?= e(t('copy')) ?>
+                        </button>
+                    </div>
+                </div>
+            <?php endif; ?>
+
             <!-- Riwayat / Berkas yang Sudah Dikumpulkan -->
             <?php if ($sub): ?>
                 <div style="padding:12px 14px;border-radius:var(--radius-sm);background:var(--surface-subtle);border:1px solid var(--border);margin-bottom:16px;">
@@ -311,9 +518,17 @@ render_header(
                     <?php endif; ?>
 
                     <?php if (!empty($sub['file_path'])): ?>
+                        <?php
+                            $sPrev = app_url('api/preview_file.php?type=assignment_submission&id=' . (int)$sub['id']);
+                            $sDown = app_url('api/preview_file.php?type=assignment_submission&id=' . (int)$sub['id'] . '&download=1');
+                            $sLabel = $sub['original_filename'] ?: 'Berkas Tugas';
+                        ?>
                         <div class="mb-2">
-                            <a href="<?= e(app_url('download.php?type=assignment_submission&id=' . (int)$sub['id'])) ?>" class="btn btn-outline btn-sm btn-block">
-                                &#8681; <?= e($sub['original_filename']) ?>
+                            <a href="<?= e($sPrev) ?>" class="btn btn-outline btn-sm btn-block"
+                               data-preview-url="<?= e($sPrev) ?>"
+                               data-preview-name="<?= e($sLabel) ?>"
+                               data-download-url="<?= e($sDown) ?>">
+                                &#128065; <?= e(l('Pratinjau', 'Preview')) ?>: <?= e($sLabel) ?>
                             </a>
                         </div>
                     <?php endif; ?>

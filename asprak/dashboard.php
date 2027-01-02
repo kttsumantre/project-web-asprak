@@ -305,7 +305,15 @@ render_header(
                                 <a class="github-badge-link" href="<?= e($sub['repo_url']) ?>" target="_blank" rel="noopener"><?= render_svg_icon('github') ?> <?= e($sub['repo_full_name'] ?: 'Repo') ?></a>
                             <?php endif; ?>
                             <?php if (!empty($sub['file_path'])): ?>
-                                <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$sub['id'])) ?>"><?= e(t('download')) ?>: <?= e($sub['original_filename']) ?></a>
+                                <?php
+                                    $dPrev = app_url('api/preview_file.php?type=submission&id=' . (int)$sub['id']);
+                                    $dDown = app_url('api/preview_file.php?type=submission&id=' . (int)$sub['id'] . '&download=1');
+                                    $dLabel = $sub['original_filename'] ?: 'Laporan';
+                                ?>
+                                <a class="btn btn-outline btn-sm" href="<?= e($dPrev) ?>"
+                                   data-preview-url="<?= e($dPrev) ?>"
+                                   data-preview-name="<?= e($dLabel) ?>"
+                                   data-download-url="<?= e($dDown) ?>">&#128065; <?= e($dLabel) ?></a>
                             <?php endif; ?>
                         </td>
                         <td class="text-xs text-muted"><?= e($sub['submitted_at']) ?></td>

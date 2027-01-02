@@ -300,10 +300,10 @@ if ($selectedClass) {
 }
 
 render_header(
-    l('Kelola Pertemuan, Modul & Tugas (Classroom)', 'Manage Sessions, Modules & Assignments (Classroom)'),
+    l('Kelola Tugas & Modul', 'Manage Tasks & Modules'),
     $user,
     'asprak/classroom.php',
-    l('Hanya Asprak yang memiliki akses penuh membuat, mengedit, dan menghapus pertemuan, modul materi, serta soal tugas kelas.', 'Only Lab Assistants can create, edit, and delete class sessions, lab modules, and assignments.')
+    l('Kelola pertemuan, modul materi, dan soal tugas kelas.', 'Manage sessions, lab modules, and assignments.')
 );
 ?>
 
@@ -497,7 +497,15 @@ render_header(
                         <div class="flex items-center justify-between gap-2 flex-wrap mt-3" style="padding-top:10px;border-top:1px solid var(--border);">
                             <div class="flex gap-2 flex-wrap">
                                 <?php if (!empty($asg['attachment_path'])): ?>
-                                    <a href="<?= e(app_url('download.php?type=assignment_file&id=' . (int)$asg['id'])) ?>" class="btn btn-outline btn-sm">&#8681; <?= e($asg['attachment_name'] ?: 'Lampiran') ?></a>
+                                    <?php
+                                        $afPrev = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$asg['id']);
+                                        $afDown = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$asg['id'] . '&download=1');
+                                        $afLabel = $asg['attachment_name'] ?: 'Lampiran';
+                                    ?>
+                                    <a href="<?= e($afPrev) ?>" class="btn btn-outline btn-sm"
+                                       data-preview-url="<?= e($afPrev) ?>"
+                                       data-preview-name="<?= e($afLabel) ?>"
+                                       data-download-url="<?= e($afDown) ?>">&#128065; <?= e($afLabel) ?></a>
                                 <?php endif; ?>
                                 <?php if (!empty($asg['attachment_link'])): ?>
                                     <a href="<?= e($asg['attachment_link']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Link Soal</a>
@@ -605,7 +613,15 @@ render_header(
                                     <div class="text-xs text-muted"><?= e($m['description']) ?></div>
                                     <div class="flex gap-2 flex-wrap mt-2">
                                         <?php if (!empty($m['file_path'])): ?>
-                                            <a href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>" class="btn btn-outline btn-sm">&#8681; Materi</a>
+                                            <?php
+                                                $mdPrev = app_url('api/preview_file.php?type=module&id=' . (int)$m['id']);
+                                                $mdDown = app_url('api/preview_file.php?type=module&id=' . (int)$m['id'] . '&download=1');
+                                                $mdLabel = $m['original_filename'] ?: 'Materi';
+                                            ?>
+                                            <a href="<?= e($mdPrev) ?>" class="btn btn-outline btn-sm"
+                                               data-preview-url="<?= e($mdPrev) ?>"
+                                               data-preview-name="<?= e($mdLabel) ?>"
+                                               data-download-url="<?= e($mdDown) ?>">&#128065; Materi</a>
                                         <?php endif; ?>
                                         <?php if (!empty($m['starter_repo_url'])): ?>
                                             <a href="<?= e($m['starter_repo_url']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm"><?= render_svg_icon('github') ?> Starter</a>

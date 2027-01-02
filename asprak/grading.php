@@ -209,7 +209,54 @@ if ($selectedClass) {
     $enrollments = $stmtEn->fetchAll();
 }
 
-render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'));
+$gradeChartStats = [
+    'on_time_graded'  => 0,
+    'on_time_pending' => 0,
+    'late'            => 0,
+    'not_submitted'   => 0,
+];
+$gradeChartSourceLabel = '';
+if ($selectedClass) {
+    if ($assignments && $assignmentSubmissions) {
+        $gradeChartSourceLabel = l('Sumber: Tugas Classroom terpilih', 'Source: Selected Classroom assignment');
+        foreach ($assignmentSubmissions as $row) {
+            if (empty($row['asg_sub_id'])) {
+                $gradeChartStats['not_submitted']++;
+                continue;
+            }
+            $isLate = ((int)($row['is_late'] ?? 0) === 1)
+                || (($row['repo_submission_status'] ?? '') === 'late')
+                || (($row['status'] ?? '') === 'late');
+            if ($isLate) {
+                $gradeChartStats['late']++;
+            } elseif (($row['status'] ?? '') === 'graded') {
+                $gradeChartStats['on_time_graded']++;
+            } else {
+                $gradeChartStats['on_time_pending']++;
+            }
+        }
+    } elseif ($submissions) {
+        $gradeChartSourceLabel = l('Sumber: Modul terpilih', 'Source: Selected module');
+        foreach ($submissions as $row) {
+            if (empty($row['submission_id'])) {
+                $gradeChartStats['not_submitted']++;
+                continue;
+            }
+            $isLate = (($row['repo_submission_status'] ?? '') === 'late')
+                || (($row['status'] ?? '') === 'late');
+            if ($isLate) {
+                $gradeChartStats['late']++;
+            } elseif (($row['status'] ?? '') === 'graded') {
+                $gradeChartStats['on_time_graded']++;
+            } else {
+                $gradeChartStats['on_time_pending']++;
+            }
+        }
+    }
+}
+$gradeChartTotal = array_sum($gradeChartStats);
+
+render_header(t('a_grade_title'), $user, 'asprak/grading.php', l('Koreksi tugas, beri nilai, dan pantau progres kelas.', 'Grade tasks and track class progress.'));
 ?>
 
 <div class="card">
@@ -250,12 +297,65 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
 </div>
 
 <?php if ($selectedClass): ?>
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Distribusi Status Pengumpulan & Penilaian', 'Submission & Grading Status Distribution')) ?></h3>
+            <p><?= e($gradeChartSourceLabel !== '' ? $gradeChartSourceLabel : l('Ringkasan progres koreksi tugas kelas.', 'Class grading progress summary.')) ?></p>
+        </div>
+        <span class="badge badge-info"><?= $gradeChartTotal ?> <?= e(t('students_unit')) ?></span>
+    </div>
+    <div class="card-body">
+        <?php if ($gradeChartTotal === 0): ?>
+            <div class="empty-state" style="padding:36px 16px;">
+                <?= e(l('Belum ada data pengumpulan untuk ditampilkan.', 'No submission data to display yet.')) ?>
+            </div>
+        <?php else: ?>
+            <?php
+                $gPct = static function (int $val) use ($gradeChartTotal): string {
+                    return $gradeChartTotal > 0 ? number_format(($val / $gradeChartTotal) * 100, 0) . '%' : '0%';
+                };
+            ?>
+            <div style="display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:24px;align-items:center;" class="grading-chart-layout">
+                <div style="position:relative;height:240px;width:100%;">
+                    <canvas id="gradingStatusDoughnutChart"></canvas>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
+                    <div style="padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:#f8fafc;border-left:4px solid #15803d;">
+                        <div class="text-xs text-muted"><?= e(l('Tepat Waktu — Sudah Dinilai', 'On Time — Graded')) ?></div>
+                        <div style="font-size:20px;font-weight:700;color:var(--brand-navy);margin-top:2px;">
+                            <?= $gradeChartStats['on_time_graded'] ?> <span class="text-xs text-muted">(<?= $gPct($gradeChartStats['on_time_graded']) ?>)</span>
+                        </div>
+                    </div>
+                    <div style="padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:#f8fafc;border-left:4px solid #1266c5;">
+                        <div class="text-xs text-muted"><?= e(l('Tepat Waktu — Belum Dinilai', 'On Time — Ungraded')) ?></div>
+                        <div style="font-size:20px;font-weight:700;color:var(--brand-navy);margin-top:2px;">
+                            <?= $gradeChartStats['on_time_pending'] ?> <span class="text-xs text-muted">(<?= $gPct($gradeChartStats['on_time_pending']) ?>)</span>
+                        </div>
+                    </div>
+                    <div style="padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:#f8fafc;border-left:4px solid #b91c1c;">
+                        <div class="text-xs text-muted"><?= e(l('Terlambat', 'Late')) ?></div>
+                        <div style="font-size:20px;font-weight:700;color:var(--brand-navy);margin-top:2px;">
+                            <?= $gradeChartStats['late'] ?> <span class="text-xs text-muted">(<?= $gPct($gradeChartStats['late']) ?>)</span>
+                        </div>
+                    </div>
+                    <div style="padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:#f8fafc;border-left:4px solid #cbd5e1;">
+                        <div class="text-xs text-muted"><?= e(l('Belum Mengumpulkan', 'Not Submitted')) ?></div>
+                        <div style="font-size:20px;font-weight:700;color:var(--brand-navy);margin-top:2px;">
+                            <?= $gradeChartStats['not_submitted'] ?> <span class="text-xs text-muted">(<?= $gPct($gradeChartStats['not_submitted']) ?>)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
 <?php if ($assignments): ?>
 <div class="card">
     <div class="card-header">
         <div>
-            <h3><?= e(l('Koreksi Tugas Classroom (Multi-Opsi)', 'Classroom Assignment Grading')) ?></h3>
-            <p><?= e(l('Periksa berkas laporan dan/atau link repository GitHub praktikan, lalu berikan skor & feedback.', 'Review submitted files and/or GitHub repositories, then enter scores & feedback.')) ?></p>
+            <h3><?= e(l('Koreksi Tugas Classroom', 'Classroom Assignment Grading')) ?></h3>
+            <p><?= e(l('Periksa berkas atau repo GitHub, lalu beri skor & feedback.', 'Review submitted files or GitHub repos, then score.')) ?></p>
         </div>
         <a href="<?= e(app_url('asprak/classroom.php?class_id=' . $selectedClassId . '&tab=assignments')) ?>" class="btn btn-outline btn-sm"><?= e(l('Kelola Soal Tugas', 'Manage Assignments')) ?></a>
     </div>
@@ -294,8 +394,16 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
                                     </div>
                                 <?php endif; ?>
                                 <?php if (!empty($as['file_path'])): ?>
-                                    <a href="<?= e(app_url('download.php?type=assignment_submission&id=' . (int)$as['asg_sub_id'])) ?>" class="btn btn-outline btn-sm">
-                                        &#8681; <?= e($as['original_filename']) ?>
+                                    <?php
+                                        $asPrev = app_url('api/preview_file.php?type=assignment_submission&id=' . (int)$as['asg_sub_id']);
+                                        $asDown = app_url('api/preview_file.php?type=assignment_submission&id=' . (int)$as['asg_sub_id'] . '&download=1');
+                                        $asLabel = $as['original_filename'] ?: 'Berkas';
+                                    ?>
+                                    <a href="<?= e($asPrev) ?>" class="btn btn-outline btn-sm"
+                                       data-preview-url="<?= e($asPrev) ?>"
+                                       data-preview-name="<?= e($asLabel) ?>"
+                                       data-download-url="<?= e($asDown) ?>">
+                                        &#128065; <?= e($asLabel) ?>
                                     </a>
                                 <?php endif; ?>
                                 <div class="text-xs text-muted mt-1">
@@ -390,7 +498,15 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
                                     </div>
                                 <?php endif; ?>
                                 <?php if (!empty($row['file_path'])): ?>
-                                    <a class="btn btn-outline btn-sm" href="<?= e(app_url('download.php?type=submission&id=' . (int)$row['submission_id'])) ?>">
+                                    <?php
+                                    $rPrev = app_url('api/preview_file.php?type=submission&id=' . (int)$row['submission_id']);
+                                    $rDown = app_url('api/preview_file.php?type=submission&id=' . (int)$row['submission_id'] . '&download=1');
+                                    $rLabel = $row['original_filename'] ?: 'Laporan';
+                                ?>
+                                <a class="btn btn-outline btn-sm" href="<?= e($rPrev) ?>"
+                                   data-preview-url="<?= e($rPrev) ?>"
+                                   data-preview-name="<?= e($rLabel) ?>"
+                                   data-download-url="<?= e($rDown) ?>">
                                         &#8681; <?= e($row['original_filename']) ?>
                                     </a>
                                 <?php endif; ?>
@@ -527,6 +643,80 @@ render_header(t('a_grade_title'), $user, 'asprak/grading.php', t('a_grade_sub'))
         </table>
     </div>
 </div>
+<?php endif; ?>
+
+<?php if ($selectedClass && $gradeChartTotal > 0): ?>
+<style>
+@media (max-width: 720px) {
+    .grading-chart-layout { grid-template-columns: 1fr !important; }
+}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+    var canvas = document.getElementById('gradingStatusDoughnutChart');
+    if (!canvas || typeof window.Chart === 'undefined') return;
+
+    var rawCounts = [
+        <?= (int)$gradeChartStats['on_time_graded'] ?>,
+        <?= (int)$gradeChartStats['on_time_pending'] ?>,
+        <?= (int)$gradeChartStats['late'] ?>,
+        <?= (int)$gradeChartStats['not_submitted'] ?>
+    ];
+    var total = rawCounts.reduce(function (a, b) { return a + b; }, 0);
+    var baseLabels = [
+        <?= json_encode(l('Tepat Waktu — Sudah Dinilai', 'On Time — Graded')) ?>,
+        <?= json_encode(l('Tepat Waktu — Belum Dinilai', 'On Time — Ungraded')) ?>,
+        <?= json_encode(l('Terlambat', 'Late')) ?>,
+        <?= json_encode(l('Belum Mengumpulkan', 'Not Submitted')) ?>
+    ];
+    var formattedLabels = baseLabels.map(function (lbl, idx) {
+        var val = rawCounts[idx] || 0;
+        var pct = total > 0 ? Math.round((val / total) * 100) : 0;
+        return lbl + ': ' + val + ' (' + pct + '%)';
+    });
+
+    new Chart(canvas, {
+        type: 'doughnut',
+        data: {
+            labels: formattedLabels,
+            datasets: [{
+                data: rawCounts,
+                backgroundColor: ['#15803d', '#1266c5', '#b91c1c', '#cbd5e1'],
+                borderColor: '#ffffff',
+                borderWidth: 2,
+                hoverOffset: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '64%',
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'bottom',
+                    labels: {
+                        boxWidth: 12,
+                        boxHeight: 12,
+                        padding: 10,
+                        font: { size: 11 }
+                    }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function (ctx) {
+                            var val = ctx.parsed || 0;
+                            var pct = total > 0 ? Math.round((val / total) * 100) : 0;
+                            return baseLabels[ctx.dataIndex] + ': ' + val + ' (' + pct + '%)';
+                        }
+                    }
+                }
+            }
+        }
+    });
+})();
+</script>
 <?php endif; ?>
 
 <?php render_footer(); ?>

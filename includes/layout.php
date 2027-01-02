@@ -299,6 +299,23 @@ function render_footer(): void
     </div>
 </div>
 
+<!-- Global In-Browser File Preview Modal (Tanpa Auto-Download) -->
+<div class="modal-backdrop no-print" id="filePreviewModal" role="dialog" aria-modal="true" aria-labelledby="filePreviewTitle" onclick="if(event.target===this) closeFilePreview()">
+    <div class="modal-panel preview-modal-panel">
+        <div class="modal-header">
+            <div style="min-width:0;flex:1;">
+                <strong id="filePreviewTitle" style="font-size:14.5px;color:var(--brand-navy);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= e(t('preview')) ?></strong>
+                <span id="filePreviewMeta" class="text-xs text-muted"></span>
+            </div>
+            <div class="flex gap-2" style="flex-shrink:0;">
+                <a href="#" id="filePreviewDownload" class="btn btn-primary btn-sm" download>&#8681; <?= e(t('download')) ?></a>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeFilePreview()"><?= e(t('close')) ?></button>
+            </div>
+        </div>
+        <div class="preview-modal-body" id="filePreviewBody"></div>
+    </div>
+</div>
+
 <script>
 window.SIMLAB_I18N = <?= json_encode([
     'ready_all' => t('js_ready_all'),

@@ -544,6 +544,82 @@
       if (e.key === 'Escape') {
         window.closeConfirmModal(true);
         window.closeSigModal();
+        window.closeFilePreview();
+      }
+    });
+  }
+
+  /* ==================== 7. IN-BROWSER FILE PREVIEW MODAL ==================== */
+  function escapeText(str) {
+    return String(str).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  window.openFilePreview = function (previewUrl, filename, downloadUrl) {
+    var modal = document.getElementById('filePreviewModal');
+    var titleEl = document.getElementById('filePreviewTitle');
+    var metaEl = document.getElementById('filePreviewMeta');
+    var dlEl = document.getElementById('filePreviewDownload');
+    var bodyEl = document.getElementById('filePreviewBody');
+    if (!modal || !bodyEl) return;
+
+    var name = filename || 'Berkas';
+    var ext = name.indexOf('.') !== -1 ? name.split('.').pop().toLowerCase() : '';
+    var dlHref = downloadUrl || (previewUrl + (previewUrl.indexOf('?') !== -1 ? '&' : '?') + 'download=1');
+
+    if (titleEl) titleEl.textContent = name;
+    if (metaEl) metaEl.textContent = ext ? ('Format: .' + ext.toUpperCase()) : 'Pratinjau Berkas';
+    if (dlEl) dlEl.href = dlHref;
+
+    var imageExts = ['png', 'jpg', 'jpeg', 'webp'];
+    var textExts = ['txt', 'md', 'php', 'html', 'htm', 'css', 'js', 'json', 'sql', 'py', 'csv'];
+    var officeExts = ['doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'];
+
+    if (imageExts.indexOf(ext) !== -1) {
+      bodyEl.innerHTML = '<div class="preview-image-wrap"><img src="' + escapeText(previewUrl) + '" alt="' + escapeText(name) + '"></div>';
+    } else if (ext === 'pdf') {
+      bodyEl.innerHTML = '<iframe class="preview-iframe" src="' + escapeText(previewUrl) + '" title="' + escapeText(name) + '"></iframe>';
+    } else if (textExts.indexOf(ext) !== -1) {
+      bodyEl.innerHTML = '<iframe class="preview-iframe preview-iframe-text" src="' + escapeText(previewUrl) + '" title="' + escapeText(name) + '"></iframe>';
+    } else if (officeExts.indexOf(ext) !== -1) {
+      bodyEl.innerHTML =
+        '<div class="preview-fallback">' +
+          '<div class="preview-fallback-icon">&#128196;</div>' +
+          '<h4>Pratinjau langsung belum tersedia untuk format .' + escapeText(ext.toUpperCase()) + '</h4>' +
+          '<p>File Office (<code>' + escapeText(name) + '</code>) tidak dapat ditampilkan langsung di browser tanpa aplikasi eksternal. Silakan klik tombol <strong>Download</strong> di bawah untuk membukanya.</p>' +
+          '<a href="' + escapeText(dlHref) + '" class="btn btn-primary" download>&#8681; Download ' + escapeText(name) + '</a>' +
+        '</div>';
+    } else {
+      bodyEl.innerHTML =
+        '<div class="preview-fallback">' +
+          '<div class="preview-fallback-icon">&#128230;</div>' +
+          '<h4>Pratinjau tidak didukung untuk file ini</h4>' +
+          '<p>Berkas <code>' + escapeText(name) + '</code> dapat langsung Anda unduh untuk diperiksa di perangkat.</p>' +
+          '<a href="' + escapeText(dlHref) + '" class="btn btn-primary" download>&#8681; Download File</a>' +
+        '</div>';
+    }
+
+    modal.classList.add('open');
+  };
+
+  window.closeFilePreview = function () {
+    var modal = document.getElementById('filePreviewModal');
+    var bodyEl = document.getElementById('filePreviewBody');
+    if (modal) modal.classList.remove('open');
+    if (bodyEl) bodyEl.innerHTML = '';
+  };
+
+  function initFilePreviewLinks() {
+    document.addEventListener('click', function (e) {
+      var trigger = e.target.closest('[data-preview-url]');
+      if (!trigger) return;
+      e.preventDefault();
+      var url = trigger.getAttribute('data-preview-url') || '';
+      var name = trigger.getAttribute('data-preview-name') || trigger.textContent.trim();
+      var dlUrl = trigger.getAttribute('data-download-url') || '';
+      if (url) {
+        window.openFilePreview(url, name, dlUrl);
       }
     });
   }
@@ -619,6 +695,7 @@
     initAttendanceReadiness();
     initCopyButtons();
     initConfirmModalSystem();
+    initFilePreviewLinks();
     restoreGuideState();
   });
 })();

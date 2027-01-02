@@ -98,6 +98,42 @@ function ensure_sqlite_migrations(PDO $pdo): void
         }
     }
 
+    $courseColumns = [
+        'singkatan_repo' => 'TEXT DEFAULT NULL',
+    ];
+    foreach ($courseColumns as $col => $def) {
+        if (!sqlite_has_column($pdo, 'courses', $col)) {
+            $pdo->exec("ALTER TABLE courses ADD COLUMN {$col} {$def}");
+        }
+    }
+    // Index unik parsial untuk SQLite (mengabaikan NULL / string kosong)
+    $pdo->exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_courses_singkatan_repo
+         ON courses(singkatan_repo)
+         WHERE singkatan_repo IS NOT NULL AND singkatan_repo != ''"
+    );
+
+    // Backfill otomatis courses.singkatan_repo yang masih NULL/kosong
+    $nullCourses = $pdo->query("SELECT id, name FROM courses WHERE singkatan_repo IS NULL OR singkatan_repo = ''")->fetchAll();
+    if ($nullCourses) {
+        require_once __DIR__ . '/github_api.php';
+        $usedSlugs = $pdo->query("SELECT LOWER(singkatan_repo) FROM courses WHERE singkatan_repo IS NOT NULL AND singkatan_repo != ''")
+            ->fetchAll(PDO::FETCH_COLUMN);
+        $usedMap = array_fill_keys(array_map('strval', $usedSlugs), true);
+        $updCourse = $pdo->prepare('UPDATE courses SET singkatan_repo = ? WHERE id = ?');
+        foreach ($nullCourses as $nc) {
+            $base = autoSingkatanMatkul((string)$nc['name']);
+            $candidate = $base;
+            $n = 2;
+            while (isset($usedMap[$candidate])) {
+                $suffix = (string)$n++;
+                $candidate = substr($base, 0, max(1, 20 - strlen($suffix))) . $suffix;
+            }
+            $updCourse->execute([$candidate, (int)$nc['id']]);
+            $usedMap[$candidate] = true;
+        }
+    }
+
     $moduleColumns = [
         'starter_repo_url' => 'TEXT DEFAULT NULL',
     ];
@@ -259,10 +295,11 @@ SQL);
 
     // Pastikan kolom arsip organisasi tersedia pada assignment_submissions
     $asgSubColumns = [
-        'org_repo_full_name' => 'TEXT DEFAULT NULL',
-        'org_repo_url'       => 'TEXT DEFAULT NULL',
-        'is_archived'        => 'INTEGER NOT NULL DEFAULT 0',
-        'archived_at'        => 'TEXT DEFAULT NULL',
+        'org_repo_full_name'  => 'TEXT DEFAULT NULL',
+        'org_repo_url'        => 'TEXT DEFAULT NULL',
+        'collaborator_status' => 'TEXT DEFAULT NULL',
+        'is_archived'         => 'INTEGER NOT NULL DEFAULT 0',
+        'archived_at'         => 'TEXT DEFAULT NULL',
     ];
     foreach ($asgSubColumns as $col => $def) {
         if (!sqlite_has_column($pdo, 'assignment_submissions', $col)) {
@@ -331,6 +368,7 @@ function initialize_sqlite_schema(PDO $pdo): void
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
+        singkatan_repo TEXT DEFAULT NULL,
         sks INTEGER NOT NULL DEFAULT 1,
         semester_id INTEGER NOT NULL,
         FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE

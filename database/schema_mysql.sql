@@ -37,6 +37,7 @@ CREATE TABLE courses (
     id INT AUTO_INCREMENT PRIMARY KEY,
     code VARCHAR(30) NOT NULL UNIQUE,
     name VARCHAR(150) NOT NULL,
+    singkatan_repo VARCHAR(20) NULL UNIQUE,
     sks INT NOT NULL DEFAULT 1,
     semester_id INT NOT NULL,
     CONSTRAINT fk_courses_semester FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE
@@ -236,6 +237,7 @@ CREATE TABLE assignment_submissions (
     repo_submission_status ENUM('on_time', 'late', 'no_deadline') DEFAULT NULL,
     org_repo_full_name VARCHAR(180) DEFAULT NULL,
     org_repo_url VARCHAR(255) DEFAULT NULL,
+    collaborator_status VARCHAR(40) DEFAULT NULL,
     is_archived TINYINT(1) NOT NULL DEFAULT 0,
     archived_at DATETIME DEFAULT NULL,
     student_note TEXT,

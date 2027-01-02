@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/layout.php';
+require_once __DIR__ . '/../config/github_api.php';
 
 $user = require_role('admin');
 $pdo = get_db();
@@ -15,18 +16,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'create_course') {
         $code = strtoupper(trim((string)($_POST['code'] ?? '')));
         $name = trim((string)($_POST['name'] ?? ''));
+        $rawSingkatan = (string)($_POST['singkatan_repo'] ?? '');
+        $singkatan = strtolower(preg_replace('/[^a-z0-9]/', '', $rawSingkatan) ?? '');
+        if ($singkatan === '' && $name !== '') {
+            $singkatan = autoSingkatanMatkul($name);
+        }
+        $singkatan = substr($singkatan, 0, 20);
         $sks = max(1, (int)($_POST['sks'] ?? 1));
         $semesterId = (int)($_POST['semester_id'] ?? $activeSemId);
 
-        if ($code === '' || $name === '') {
-            set_flash('error', 'Kode dan nama mata kuliah praktikum wajib diisi.');
+        if ($code === '' || $name === '' || $singkatan === '') {
+            set_flash('error', 'Kode, nama mata kuliah, dan singkatan repo GitHub wajib diisi.');
         } else {
             try {
-                $stmt = $pdo->prepare('INSERT INTO courses (code, name, sks, semester_id) VALUES (?, ?, ?, ?)');
-                $stmt->execute([$code, $name, $sks, $semesterId]);
-                set_flash('success', 'Mata kuliah ' . $code . ' berhasil ditambahkan.');
+                $dup = $pdo->prepare('SELECT id FROM courses WHERE LOWER(singkatan_repo) = LOWER(?) LIMIT 1');
+                $dup->execute([$singkatan]);
+                if ($dup->fetch()) {
+                    set_flash('error', "Singkatan repo '{$singkatan}' sudah dipakai mata kuliah lain. Gunakan singkatan yang unik.");
+                } else {
+                    $stmt = $pdo->prepare('INSERT INTO courses (code, name, singkatan_repo, sks, semester_id) VALUES (?, ?, ?, ?, ?)');
+                    $stmt->execute([$code, $name, $singkatan, $sks, $semesterId]);
+                    set_flash('success', "Mata kuliah {$code} (slug repo: {$singkatan}) berhasil ditambahkan.");
+                }
             } catch (PDOException $e) {
-                set_flash('error', 'Kode mata kuliah sudah ada.');
+                $msg = str_contains(strtolower($e->getMessage()), 'singkatan_repo')
+                    ? "Singkatan repo '{$singkatan}' sudah digunakan mata kuliah lain."
+                    : 'Kode mata kuliah sudah ada.';
+                set_flash('error', $msg);
+            }
+        }
+        redirect('admin/courses.php');
+    }
+
+    if ($action === 'update_course') {
+        $courseId = (int)($_POST['course_id'] ?? 0);
+        $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+        $name = trim((string)($_POST['name'] ?? ''));
+        $rawSingkatan = (string)($_POST['singkatan_repo'] ?? '');
+        $singkatan = strtolower(preg_replace('/[^a-z0-9]/', '', $rawSingkatan) ?? '');
+        if ($singkatan === '' && $name !== '') {
+            $singkatan = autoSingkatanMatkul($name);
+        }
+        $singkatan = substr($singkatan, 0, 20);
+        $sks = max(1, (int)($_POST['sks'] ?? 1));
+        $semesterId = (int)($_POST['semester_id'] ?? $activeSemId);
+
+        if ($courseId <= 0 || $code === '' || $name === '' || $singkatan === '') {
+            set_flash('error', 'Data mata kuliah tidak lengkap. Pastikan kode, nama, dan singkatan repo terisi.');
+        } else {
+            try {
+                $dup = $pdo->prepare('SELECT id FROM courses WHERE LOWER(singkatan_repo) = LOWER(?) AND id != ? LIMIT 1');
+                $dup->execute([$singkatan, $courseId]);
+                if ($dup->fetch()) {
+                    set_flash('error', "Singkatan repo '{$singkatan}' sudah dipakai mata kuliah lain. Gunakan singkatan yang unik.");
+                } else {
+                    $stmt = $pdo->prepare('UPDATE courses SET code = ?, name = ?, singkatan_repo = ?, sks = ?, semester_id = ? WHERE id = ?');
+                    $stmt->execute([$code, $name, $singkatan, $sks, $semesterId, $courseId]);
+                    set_flash('success', "Mata kuliah {$code} (slug repo: {$singkatan}) berhasil diperbarui.");
+                }
+            } catch (PDOException $e) {
+                $msg = str_contains(strtolower($e->getMessage()), 'singkatan_repo')
+                    ? "Singkatan repo '{$singkatan}' sudah digunakan mata kuliah lain."
+                    : 'Kode mata kuliah sudah digunakan oleh mata kuliah lain.';
+                set_flash('error', $msg);
             }
         }
         redirect('admin/courses.php');
@@ -128,6 +180,14 @@ if ($editAsprakClassId > 0) {
     $editAsprakCurrentIds = array_map(fn($a) => (int)$a['id'], get_class_aspraks($pdo, $editAsprakClassId));
 }
 
+$editCourseId = (int)($_GET['edit_course'] ?? 0);
+$editCourse = null;
+if ($editCourseId > 0) {
+    $stEC = $pdo->prepare('SELECT * FROM courses WHERE id = ? LIMIT 1');
+    $stEC->execute([$editCourseId]);
+    $editCourse = $stEC->fetch() ?: null;
+}
+
 render_header(
     t('nav_admin_courses'),
     $user,
@@ -161,7 +221,24 @@ render_header(
                 </div>
                 <div class="form-group">
                     <label><?= e(l('Nama Mata Kuliah Praktikum', 'Lab Course Name')) ?></label>
-                    <input type="text" name="name" placeholder="e.g. Computer Networks Lab" required>
+                    <input type="text" name="name" id="addCourseName" placeholder="e.g. Pemrograman Web" required>
+                </div>
+                <div class="form-group">
+                    <label for="addCourseSingkatan"><?= e(l('Singkatan Repo GitHub', 'GitHub Repo Slug')) ?></label>
+                    <input
+                        type="text"
+                        name="singkatan_repo"
+                        id="addCourseSingkatan"
+                        pattern="[a-z0-9]+"
+                        maxlength="20"
+                        placeholder="e.g. pemweb"
+                        required
+                        autocomplete="off"
+                    >
+                    <div class="field-hint">
+                        <?= e(l('Hanya huruf kecil & angka tanpa spasi. Preview:', 'Lowercase letters & digits only. Preview:')) ?>
+                        <code class="mono" id="addCourseRepoPreview">20262-pemweb-tugas2-230101002-KetutSumantre</code>
+                    </div>
                 </div>
                 <div class="form-group">
                     <label><?= e(t('semester_label')) ?></label>
@@ -248,6 +325,124 @@ render_header(
                 <button type="submit" class="btn btn-primary">+ <?= e(l('Simpan Plotting Kelas', 'Save Class Plotting')) ?></button>
             </form>
         </div>
+    </div>
+</div>
+
+<?php if ($editCourse): ?>
+<?php
+    $prefillSingkatan = trim((string)($editCourse['singkatan_repo'] ?? ''));
+    if ($prefillSingkatan === '') {
+        $prefillSingkatan = autoSingkatanMatkul((string)$editCourse['name']);
+    }
+?>
+<div class="card" style="border-color:var(--accent);">
+    <div class="card-header" style="background:var(--accent-soft);">
+        <div>
+            <h3><?= e(l('Edit Mata Kuliah', 'Edit Course')) ?>: <?= e($editCourse['code']) ?></h3>
+            <p><?= e(l('Perbarui data mata kuliah dan singkatan repo GitHub organisasi.', 'Update course details and GitHub org repo slug.')) ?></p>
+        </div>
+        <a href="<?= e(app_url('admin/courses.php')) ?>" class="btn btn-outline btn-sm"><?= e(t('cancel')) ?></a>
+    </div>
+    <div class="card-body">
+        <form method="POST">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="update_course">
+            <input type="hidden" name="course_id" value="<?= (int)$editCourse['id'] ?>">
+            <div class="form-row">
+                <div class="form-group">
+                    <label><?= e(l('Kode MK', 'Course Code')) ?></label>
+                    <input type="text" name="code" value="<?= e($editCourse['code']) ?>" required>
+                </div>
+                <div class="form-group">
+                    <label><?= e(l('SKS', 'Credits')) ?></label>
+                    <input type="number" name="sks" min="1" max="4" value="<?= (int)$editCourse['sks'] ?>" required>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label><?= e(l('Nama Mata Kuliah Praktikum', 'Lab Course Name')) ?></label>
+                    <input type="text" name="name" id="editCourseName" value="<?= e($editCourse['name']) ?>" required>
+                </div>
+                <div class="form-group">
+                    <label for="editCourseSingkatan"><?= e(l('Singkatan Repo GitHub', 'GitHub Repo Slug')) ?></label>
+                    <input
+                        type="text"
+                        name="singkatan_repo"
+                        id="editCourseSingkatan"
+                        value="<?= e($prefillSingkatan) ?>"
+                        pattern="[a-z0-9]+"
+                        maxlength="20"
+                        required
+                        autocomplete="off"
+                    >
+                    <div class="field-hint">
+                        <?= e(l('Preview:', 'Preview:')) ?>
+                        <code class="mono" id="editCourseRepoPreview">20262-<?= e($prefillSingkatan) ?>-tugas2-230101002-KetutSumantre</code>
+                    </div>
+                </div>
+            </div>
+            <div class="form-group">
+                <label><?= e(t('semester_label')) ?></label>
+                <select name="semester_id" required>
+                    <?php foreach ($semesters as $sem): ?>
+                        <option value="<?= (int)$sem['id'] ?>" <?= (int)$sem['id'] === (int)$editCourse['semester_id'] ? 'selected' : '' ?>>
+                            <?= e($sem['name']) ?><?= (int)$sem['is_active'] === 1 ? ' (' . e(t('active')) . ')' : '' ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <button type="submit" class="btn btn-accent"><?= e(t('save_changes')) ?></button>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
+<div class="card mb-4">
+    <div class="card-header">
+        <div>
+            <h3><?= e(l('Daftar Mata Kuliah & Singkatan Repo GitHub', 'Courses & GitHub Repo Slugs')) ?></h3>
+            <p><?= e(l('Format repo otomatis:', 'Auto repo format:')) ?> <code class="mono">&lt;ta&gt;-&lt;singkatan&gt;-&lt;modul&gt;-&lt;nim&gt;-&lt;NamaPascalCase&gt;</code></p>
+        </div>
+        <span class="badge badge-info"><?= count($courses) ?> MK</span>
+    </div>
+    <div class="table-responsive">
+        <table>
+            <thead>
+                <tr>
+                    <th><?= e(l('Kode', 'Code')) ?></th>
+                    <th><?= e(l('Nama Mata Kuliah', 'Course Name')) ?></th>
+                    <th><?= e(l('Singkatan Repo', 'Repo Slug')) ?></th>
+                    <th><?= e(t('semester_label')) ?></th>
+                    <th><?= e(t('actions')) ?></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($courses as $c): ?>
+                    <?php
+                        $cSlug = trim((string)($c['singkatan_repo'] ?? ''));
+                        $isFallback = ($cSlug === '');
+                        $displaySlug = $isFallback ? autoSingkatanMatkul((string)$c['name']) : $cSlug;
+                    ?>
+                    <tr>
+                        <td class="font-bold mono"><?= e($c['code']) ?></td>
+                        <td><?= e($c['name']) ?> <span class="text-xs text-muted">(<?= (int)$c['sks'] ?> SKS)</span></td>
+                        <td>
+                            <code class="mono" style="font-weight:700;color:var(--brand-navy);"><?= e($displaySlug) ?></code>
+                            <?php if ($isFallback): ?>
+                                <span class="badge badge-warning" style="margin-left:6px;">auto</span>
+                            <?php endif; ?>
+                        </td>
+                        <td class="text-xs text-muted"><?= e($c['semester_name']) ?></td>
+                        <td>
+                            <a href="?edit_course=<?= (int)$c['id'] ?>" class="btn btn-outline btn-sm"><?= e(t('edit')) ?></a>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$courses): ?>
+                    <tr><td colspan="5" class="empty-state"><?= e(t('no_data')) ?></td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
     </div>
 </div>
 
@@ -338,5 +533,84 @@ render_header(
         </table>
     </div>
 </div>
+
+<script>
+(function () {
+    var KNOWN = [
+        ['pemrograman berorientasi objek', 'pbo'],
+        ['algoritma dan struktur data', 'asd'],
+        ['algoritma struktur data', 'asd'],
+        ['algoritma dan pemrograman', 'alpro'],
+        ['algoritma pemrograman', 'alpro'],
+        ['pemrograman web', 'pemweb'],
+        ['basis data', 'basdat'],
+        ['jaringan komputer', 'jarkom'],
+        ['sistem operasi', 'sisop'],
+        ['rekayasa perangkat lunak', 'rpl'],
+        ['kecerdasan buatan', 'ai'],
+        ['machine learning', 'ml'],
+        ['interaksi manusia dan komputer', 'imk'],
+        ['struktur data', 'strukdat']
+    ];
+    var STOP = { praktikum:1, pengantar:1, lab:1, laboratorium:1, dan:1, di:1, ke:1, dari:1, of:1, and:1, the:1, untuk:1, dasar:1 };
+
+    function suggestSlug(name) {
+        var raw = (name || '').toLowerCase().trim();
+        if (!raw) return '';
+        for (var i = 0; i < KNOWN.length; i++) {
+            if (raw.indexOf(KNOWN[i][0]) !== -1) return KNOWN[i][1];
+        }
+        var parts = raw.split(/[^a-z0-9]+/).filter(Boolean);
+        var words = parts.filter(function (w) { return !STOP[w]; });
+        if (!words.length) words = parts;
+        if (!words.length) return '';
+        var out = '';
+        if (words.length === 1) {
+            out = words[0].slice(0, 6);
+        } else if (words.length === 2) {
+            out = words[0].slice(0, 3) + words[1].slice(0, 3);
+        } else {
+            out = words.map(function (w) { return w[0]; }).join('');
+        }
+        return out.replace(/[^a-z0-9]/g, '').slice(0, 20);
+    }
+
+    function wirePair(nameId, slugId, previewId, autoOnEmpty) {
+        var nameEl = document.getElementById(nameId);
+        var slugEl = document.getElementById(slugId);
+        var prevEl = document.getElementById(previewId);
+        if (!slugEl) return;
+
+        var manual = !autoOnEmpty || slugEl.value.trim() !== '';
+
+        function updatePreview() {
+            if (!prevEl) return;
+            var val = slugEl.value.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
+            prevEl.textContent = '20262-' + (val || '[singkatan]') + '-tugas2-230101002-KetutSumantre';
+        }
+
+        slugEl.addEventListener('input', function () {
+            manual = true;
+            var cleaned = slugEl.value.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
+            if (slugEl.value !== cleaned) slugEl.value = cleaned;
+            updatePreview();
+        });
+
+        if (nameEl) {
+            nameEl.addEventListener('input', function () {
+                if (!manual) {
+                    slugEl.value = suggestSlug(nameEl.value);
+                    updatePreview();
+                }
+            });
+        }
+
+        updatePreview();
+    }
+
+    wirePair('addCourseName', 'addCourseSingkatan', 'addCourseRepoPreview', true);
+    wirePair('editCourseName', 'editCourseSingkatan', 'editCourseRepoPreview', false);
+})();
+</script>
 
 <?php render_footer(); ?>

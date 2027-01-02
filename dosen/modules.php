@@ -107,17 +107,17 @@ if ($selectedClass) {
 }
 
 render_header(
-    l('Monitoring Pertemuan, Modul & Tugas (Read-Only)', 'Monitoring Sessions, Modules & Assignments (Read-Only)'),
+    l('Monitoring Kelas & Tugas', 'Class & Assignment Monitoring'),
     $user,
     'dosen/modules.php',
-    l('Pantau seluruh pertemuan, modul, soal tugas dari Asprak, dan progres pengumpulan praktikan secara read-only.', 'Monitor all sessions, modules, assignments created by Lab Assistants, and student submission progress (read-only).')
+    l('Pantau pertemuan, modul, tugas, dan progres praktikan (read-only).', 'Monitor sessions, modules, tasks, and progress (read-only).')
 );
 ?>
 
 <div class="alert alert-info">
     <span>
-        <strong><?= render_svg_icon('lock') ?> <?= e(l('Mode Monitoring Dosen (Read-Only)', 'Lecturer Monitoring Mode (Read-Only)')) ?>:</strong>
-        <?= e(l('Pembuatan, pengeditan, dan penghapusan Pertemuan, Modul, serta Soal Tugas dikelola sepenuhnya oleh Asprak. Dosen dapat memantau progres kelas, mengatur bobot nilai, dan memvalidasi nilai akhir.', 'Creating, editing, and deleting Sessions, Modules, and Assignments is managed exclusively by Lab Assistants. Lecturers monitor progress, configure grade weights, and validate final grades.')) ?>
+        <strong><?= render_svg_icon('lock') ?> <?= e(l('Mode Read-Only', 'Read-Only Mode')) ?>:</strong>
+        <?= e(l('Pertemuan, modul, dan soal tugas dikelola oleh Asprak. Dosen memantau progres dan validasi nilai.', 'Sessions, modules, and tasks are managed by Assistants.')) ?>
     </span>
 </div>
 
@@ -178,7 +178,15 @@ render_header(
                             <span class="badge badge-info"><?= e(strtoupper((string)$a['allowed_submission_type'])) ?></span>
                             <div class="flex gap-2 flex-wrap mt-1">
                                 <?php if (!empty($a['attachment_path'])): ?>
-                                    <a href="<?= e(app_url('download.php?type=assignment_file&id=' . (int)$a['id'])) ?>" class="btn btn-outline btn-sm">&#8681; File Soal</a>
+                                    <?php
+                                        $daPrev = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$a['id']);
+                                        $daDown = app_url('api/preview_file.php?type=assignment_file&id=' . (int)$a['id'] . '&download=1');
+                                        $daLabel = $a['attachment_name'] ?: 'File Soal';
+                                    ?>
+                                    <a href="<?= e($daPrev) ?>" class="btn btn-outline btn-sm"
+                                       data-preview-url="<?= e($daPrev) ?>"
+                                       data-preview-name="<?= e($daLabel) ?>"
+                                       data-download-url="<?= e($daDown) ?>">&#128065; File Soal</a>
                                 <?php endif; ?>
                                 <?php if (!empty($a['attachment_link'])): ?>
                                     <a href="<?= e($a['attachment_link']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Link</a>
@@ -233,7 +241,15 @@ render_header(
                             <td>
                                 <div class="flex gap-2 flex-wrap">
                                     <?php if (!empty($m['file_path'])): ?>
-                                        <a href="<?= e(app_url('download.php?type=module&id=' . (int)$m['id'])) ?>" class="btn btn-outline btn-sm">&#8681; File</a>
+                                        <?php
+                                            $dmPrev = app_url('api/preview_file.php?type=module&id=' . (int)$m['id']);
+                                            $dmDown = app_url('api/preview_file.php?type=module&id=' . (int)$m['id'] . '&download=1');
+                                            $dmLabel = $m['original_filename'] ?: 'File Modul';
+                                        ?>
+                                        <a href="<?= e($dmPrev) ?>" class="btn btn-outline btn-sm"
+                                           data-preview-url="<?= e($dmPrev) ?>"
+                                           data-preview-name="<?= e($dmLabel) ?>"
+                                           data-download-url="<?= e($dmDown) ?>">&#128065; File</a>
                                     <?php endif; ?>
                                     <?php if (!empty($m['starter_repo_url'])): ?>
                                         <a href="<?= e($m['starter_repo_url']) ?>" target="_blank" rel="noopener" class="btn btn-outline btn-sm"><?= render_svg_icon('github') ?> Repo</a>
